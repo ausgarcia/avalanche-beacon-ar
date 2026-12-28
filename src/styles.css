@@ -32,6 +32,8 @@ body {
   overflow: hidden;
 }
 
+html.ar-camera-live,
+html.ar-camera-live body,
 body.ar-camera-live {
   background: transparent !important;
 }

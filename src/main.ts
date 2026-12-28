@@ -64,6 +64,7 @@ function getActiveSpaceConfig(): SpaceConfig {
 }
 
 function setCameraBodyClass(liveAR: boolean): void {
+  document.documentElement.classList.toggle('ar-camera-live', liveAR);
   document.body.classList.toggle('ar-camera-live', liveAR);
 }
 
