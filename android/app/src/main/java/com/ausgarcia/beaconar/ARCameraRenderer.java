@@ -85,6 +85,7 @@ public class ARCameraRenderer implements GLSurfaceView.Renderer {
     private boolean viewportChanged = true;
     private long lastEmitMs = 0;
     private float estimatedGroundY = -1.25f;
+    private boolean hasInitialGround = false;
     private boolean hasPlaneGround = false;
 
     public ARCameraRenderer(Context context, Session session, PoseListener poseListener) {
@@ -222,8 +223,10 @@ public class ARCameraRenderer implements GLSurfaceView.Renderer {
         if (lowestPlaneY < Float.MAX_VALUE) {
             estimatedGroundY = lowestPlaneY;
             hasPlaneGround = true;
-        } else if (!hasPlaneGround) {
+            hasInitialGround = true;
+        } else if (!hasPlaneGround && !hasInitialGround) {
             estimatedGroundY = cameraY - 1.25f;
+            hasInitialGround = true;
         }
     }
 
