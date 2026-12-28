@@ -41,19 +41,22 @@ public class ARTrackerPlugin extends Plugin {
 
     @PluginMethod
     public void isSupported(PluginCall call) {
-        JSObject ret = new JSObject();
         try {
-            ArCoreApk.Availability availability = ArCoreApk.getInstance().checkAvailability(getContext());
-            boolean supported = availability.isSupported();
-            ret.put("supported", supported);
-            if (!supported) {
-                ret.put("reason", "ARCore unsupported (" + availability.name() + ")");
-            }
+            ArCoreApk.getInstance().checkAvailabilityAsync(getContext(), availability -> {
+                JSObject ret = new JSObject();
+                boolean supported = availability.isSupported();
+                ret.put("supported", supported);
+                if (!supported) {
+                    ret.put("reason", "ARCore unsupported (" + availability.name() + ")");
+                }
+                call.resolve(ret);
+            });
         } catch (Throwable t) {
+            JSObject ret = new JSObject();
             ret.put("supported", false);
             ret.put("reason", t.getMessage() != null ? t.getMessage() : "ARCore check failed");
+            call.resolve(ret);
         }
-        call.resolve(ret);
     }
 
     @PluginMethod
