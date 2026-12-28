@@ -209,17 +209,15 @@ export function getHorizontalFluxTangent(
 ): Vec3 {
   const r = sub(groundPos, transmitter.position);
   const B = computeDipoleField(r, transmitter.dipoleAxis);
-  const bHat = normalize(B);
-  const towardTx = scale(r, -1);
-  const sign = dot(bHat, towardTx) >= 0 ? 1 : -1;
-  const fx = bHat.x * sign;
-  const fz = bHat.z * sign;
-  const hLen = Math.hypot(fx, fz);
-  if (hLen > 1e-4) {
-    return { x: fx / hLen, y: 0, z: fz / hLen };
-  }
   const dx = transmitter.surfacePosition.x - groundPos.x;
   const dz = transmitter.surfacePosition.z - groundPos.z;
+  const hLen = Math.hypot(B.x, B.z);
+  if (hLen > 1e-4) {
+    // Orient the horizontal flux projection toward decreasing horizontal distance
+    // to the transmitter's surface location (avoiding 3D vertical-component sign flips).
+    const sign = B.x * dx + B.z * dz >= 0 ? 1 : -1;
+    return { x: (B.x * sign) / hLen, y: 0, z: (B.z * sign) / hLen };
+  }
   const dLen = Math.hypot(dx, dz);
   if (dLen > 1e-4) {
     return { x: dx / dLen, y: 0, z: dz / dLen };

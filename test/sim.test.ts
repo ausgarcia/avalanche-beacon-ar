@@ -4,6 +4,7 @@ import {
   evaluateBeaconReading,
   generateDipoleFieldLoops,
   getHorizontalBasis,
+  getHorizontalFluxTangent,
   traceLocalFluxSegment,
 } from '../src/sim/dipole';
 import { BEACON_MODELS, SPACE_PRESETS } from '../src/sim/models';
@@ -115,6 +116,29 @@ describe('dipole physics', () => {
     for (const loop of loops) {
       expect(loop.length).toBeGreaterThan(20);
       expect(loop[0].y).toBe(0);
+    }
+  });
+
+  it('orients horizontal flux tangents toward the surface burial even for tilted buried dipoles', () => {
+    const tx = {
+      position: { x: 0, y: -1.4, z: -4 },
+      surfacePosition: { x: 0, y: 0, z: -4 },
+      dipoleAxis: { x: 0.927, y: 0.375, z: 0 }, // ~22 deg tilt
+      burialDepthM: 1.4,
+      initialHorizontalDistanceM: 4,
+    };
+    for (let angle = 0; angle < Math.PI * 2; angle += Math.PI / 12) {
+      for (const radius of [0.4, 0.8, 1.5, 3.0]) {
+        const p = {
+          x: tx.surfacePosition.x + Math.cos(angle) * radius,
+          y: 0,
+          z: tx.surfacePosition.z + Math.sin(angle) * radius,
+        };
+        const tan = getHorizontalFluxTangent(p, tx);
+        const dx = tx.surfacePosition.x - p.x;
+        const dz = tx.surfacePosition.z - p.z;
+        expect(tan.x * dx + tan.z * dz).toBeGreaterThanOrEqual(-1e-6);
+      }
     }
   });
 });
