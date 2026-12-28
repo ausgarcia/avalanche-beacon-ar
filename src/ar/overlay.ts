@@ -81,28 +81,22 @@ export class AROverlayRenderer {
     discoveredFieldSamples?: readonly DiscoveredFieldSample[];
     liveFluxSegment?: { points: Vec3[]; tangent: Vec3; center: Vec3 } | null;
     showEndField?: boolean;
-    lightTheme?: boolean;
+    solidBackdrop?: boolean;
   }): void {
     this.resize();
     const w = this.canvas.clientWidth || window.innerWidth;
     const h = this.canvas.clientHeight || window.innerHeight;
     const ctx = this.ctx;
-    const light = Boolean(opts.lightTheme);
 
     ctx.clearRect(0, 0, w, h);
 
-    // In simulated mode, draw a subtle alpine backdrop (snow-bright in light mode, dark slate in dark mode)
-    if (opts.isSimulated) {
+    // Draw a bright outdoor snow-day backdrop in simulated mode or when Camera Pass-Through is off
+    const showSolidSky = opts.isSimulated || Boolean(opts.solidBackdrop);
+    if (showSolidSky) {
       const grad = ctx.createLinearGradient(0, 0, 0, h);
-      if (light) {
-        grad.addColorStop(0, '#cfe2f5');
-        grad.addColorStop(0.42, '#e6eff8');
-        grad.addColorStop(1, '#f4f7fb');
-      } else {
-        grad.addColorStop(0, '#070c14');
-        grad.addColorStop(0.42, '#0e1726');
-        grad.addColorStop(1, '#111c2b');
-      }
+      grad.addColorStop(0, '#cfe2f5');
+      grad.addColorStop(0.42, '#e6eff8');
+      grad.addColorStop(1, '#f4f7fb');
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, w, h);
     }
@@ -114,9 +108,9 @@ export class AROverlayRenderer {
 
     const project = (p: Vec3) => projectPoint(p, view, proj, w, h);
 
-    // Draw subtle ground grid in simulated mode
-    if (opts.isSimulated) {
-      this.drawGroundGrid(opts.area, project, light);
+    // Draw subtle ground grid when using the solid outdoor backdrop
+    if (showSolidSky) {
+      this.drawGroundGrid(opts.area, project);
     }
 
     // Draw open-space search boundary polygon
@@ -130,13 +124,13 @@ export class AROverlayRenderer {
         this.drawDiscoveredFieldSamples(opts.discoveredFieldSamples, project);
       }
       if (opts.liveFluxSegment) {
-        this.drawLiveFluxRibbon(opts.liveFluxSegment, project, light);
+        this.drawLiveFluxRibbon(opts.liveFluxSegment, project);
       }
     }
 
     // End-of-search full magnetic dipole field loops in AR
     if (opts.probeResult && opts.showEndField !== false) {
-      this.drawFullDipoleField(opts.probeResult, opts.area, project, light);
+      this.drawFullDipoleField(opts.probeResult, opts.area, project);
     }
 
     // Draw breadcrumbs after probing (or subtle trail in sim)
@@ -158,9 +152,9 @@ export class AROverlayRenderer {
     ctx.save();
     ctx.lineCap = 'round';
     for (const s of samples) {
-      const alpha = 0.28 + s.strength * 0.55;
-      ctx.strokeStyle = `rgba(192, 132, 252, ${alpha.toFixed(2)})`;
-      ctx.lineWidth = 2.2;
+      const alpha = 0.35 + s.strength * 0.55;
+      ctx.strokeStyle = `rgba(107, 33, 168, ${alpha.toFixed(2)})`;
+      ctx.lineWidth = 2.4;
       for (let i = 0; i < s.segment.length - 1; i++) {
         this.drawClippedSegment(s.segment[i], s.segment[i + 1], project);
       }
@@ -173,7 +167,7 @@ export class AROverlayRenderer {
       const spBase = project(s.position);
       const spTip = project(tip);
       if (spBase.visible && spTip.visible) {
-        this.drawScreenArrowhead(spBase.x, spBase.y, spTip.x, spTip.y, `rgba(216, 180, 254, ${alpha.toFixed(2)})`, 6);
+        this.drawScreenArrowhead(spBase.x, spBase.y, spTip.x, spTip.y, `rgba(88, 28, 135, ${alpha.toFixed(2)})`, 7);
       }
     }
     ctx.restore();
@@ -181,20 +175,19 @@ export class AROverlayRenderer {
 
   private drawLiveFluxRibbon(
     seg: { points: Vec3[]; tangent: Vec3; center: Vec3 },
-    project: (p: Vec3) => ScreenPt,
-    light = false
+    project: (p: Vec3) => ScreenPt
   ): void {
     const ctx = this.ctx;
     ctx.save();
     ctx.lineCap = 'round';
-    // Soft violet outer glow so the curved flux line stands out on camera or snow/dark ground
-    ctx.strokeStyle = light ? 'rgba(255, 255, 255, 0.78)' : 'rgba(168, 85, 247, 0.38)';
+    // Crisp white outer halo + deep violet core so curved flux lines stay legible on bright snow or camera
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
     ctx.lineWidth = 8;
     for (let i = 0; i < seg.points.length - 1; i++) {
       this.drawClippedSegment(seg.points[i], seg.points[i + 1], project);
     }
 
-    ctx.strokeStyle = light ? '#6b21a8' : 'rgba(233, 213, 255, 0.95)';
+    ctx.strokeStyle = '#6b21a8';
     ctx.lineWidth = 3.5;
     for (let i = 0; i < seg.points.length - 1; i++) {
       this.drawClippedSegment(seg.points[i], seg.points[i + 1], project);
@@ -205,7 +198,7 @@ export class AROverlayRenderer {
       const sp0 = project(seg.points[i - 1]);
       const sp1 = project(seg.points[i]);
       if (sp0.visible && sp1.visible) {
-        this.drawScreenArrowhead(sp0.x, sp0.y, sp1.x, sp1.y, light ? '#581c87' : '#f3e8ff', 10);
+        this.drawScreenArrowhead(sp0.x, sp0.y, sp1.x, sp1.y, '#581c87', 10);
       }
     }
     ctx.restore();
@@ -214,8 +207,7 @@ export class AROverlayRenderer {
   private drawFullDipoleField(
     result: ProbeResult,
     area: SearchAreaBounds,
-    project: (p: Vec3) => ScreenPt,
-    light = false
+    project: (p: Vec3) => ScreenPt
   ): void {
     if (
       this.cachedLoopsResult !== result ||
@@ -230,8 +222,8 @@ export class AROverlayRenderer {
 
     const ctx = this.ctx;
     ctx.save();
-    ctx.strokeStyle = light ? 'rgba(107, 33, 168, 0.78)' : 'rgba(192, 132, 252, 0.62)';
-    ctx.lineWidth = light ? 2.5 : 2;
+    ctx.strokeStyle = 'rgba(107, 33, 168, 0.8)';
+    ctx.lineWidth = 2.5;
     ctx.setLineDash([6, 5]);
     for (const loop of this.cachedLoops) {
       for (let i = 0; i < loop.length - 1; i++) {
@@ -261,14 +253,10 @@ export class AROverlayRenderer {
     ctx.fill();
   }
 
-  private drawGroundGrid(
-    area: SearchAreaBounds,
-    project: (p: Vec3) => ScreenPt,
-    light = false
-  ): void {
+  private drawGroundGrid(area: SearchAreaBounds, project: (p: Vec3) => ScreenPt): void {
     const ctx = this.ctx;
     ctx.save();
-    ctx.strokeStyle = light ? 'rgba(15, 23, 42, 0.14)' : 'rgba(148, 163, 184, 0.14)';
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.14)';
     ctx.lineWidth = 1;
 
     const step = area.widthM > 20 ? 5 : area.widthM > 8 ? 2 : 1;

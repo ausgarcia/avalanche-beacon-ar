@@ -34,10 +34,9 @@ interface AppState {
   preferredMode: TrackerMode;
   activeMode: TrackerMode;
   showBoundary: boolean;
-  solidBackdrop: boolean;
+  cameraPassthrough: boolean;
   easyMode: boolean;
   showEndField: boolean;
-  theme: 'dark' | 'light';
   resultCollapsed: boolean;
 }
 
@@ -60,10 +59,9 @@ const state: AppState = {
   preferredMode: 'arcore',
   activeMode: 'simulated',
   showBoundary: true,
-  solidBackdrop: false,
+  cameraPassthrough: true,
   easyMode: false,
   showEndField: true,
-  theme: 'dark',
   resultCollapsed: false,
 };
 
@@ -166,7 +164,7 @@ function handlePoseUpdate(pose: Pose6DoF): void {
     discoveredFieldSamples: session?.getDiscoveredFieldSamples() ?? [],
     liveFluxSegment,
     showEndField: state.showEndField,
-    lightTheme: state.theme === 'light',
+    solidBackdrop: !state.cameraPassthrough,
   });
 
   // Update DOM HUD at ~15 Hz during active search to keep layout fast
@@ -344,12 +342,12 @@ function renderSetup(): void {
 
       <div class="mode-row">
         <div class="mode-row-text">
-          <strong>Display Theme (Outdoor Sun)</strong>
-          High-contrast Light UI is easier to read on bright snow and sunny days
+          <strong>Camera Pass-Through</strong>
+          Show live AR camera behind the beacon, or turn off for a solid high-contrast screen
         </div>
         <div class="seg-toggle">
-          <button id="theme-dark" class="${state.theme === 'dark' ? 'active' : ''}">Dark</button>
-          <button id="theme-light" class="${state.theme === 'light' ? 'active' : ''}">Light</button>
+          <button id="cam-off" class="${!state.cameraPassthrough ? 'active' : ''}">Off</button>
+          <button id="cam-on" class="${state.cameraPassthrough ? 'active' : ''}">On</button>
         </div>
       </div>
 
@@ -455,14 +453,12 @@ function renderSetup(): void {
   bindSlider('sl-min', (v) => (state.customConfig.minSpawnDistanceM = v));
   bindSlider('sl-range', (v) => (state.customConfig.signalRangeM = v));
 
-  document.getElementById('theme-dark')?.addEventListener('click', () => {
-    state.theme = 'dark';
-    document.documentElement.dataset.theme = 'dark';
+  document.getElementById('cam-off')?.addEventListener('click', () => {
+    state.cameraPassthrough = false;
     render();
   });
-  document.getElementById('theme-light')?.addEventListener('click', () => {
-    state.theme = 'light';
-    document.documentElement.dataset.theme = 'light';
+  document.getElementById('cam-on')?.addEventListener('click', () => {
+    state.cameraPassthrough = true;
     render();
   });
 
@@ -501,7 +497,7 @@ function renderSearching(): void {
   };
 
   appEl.innerHTML = `
-    <div class="search-screen ${state.solidBackdrop ? 'solid-backdrop' : ''}">
+    <div class="search-screen">
       <div class="hud-top">
         <div class="hud-pill">
           <span id="hud-track-dot" class="hud-dot"></span>
@@ -512,12 +508,12 @@ function renderSearching(): void {
         <div class="hud-actions">
           <button class="icon-btn" id="btn-rf">${state.easyMode ? 'RF On' : 'RF Off'}</button>
           <button class="icon-btn" id="btn-mute">${audio.isMuted() ? 'Muted' : 'Sound'}</button>
-          <button class="icon-btn" id="btn-bg">${state.solidBackdrop ? 'AR View' : 'Dark UI'}</button>
+          <button class="icon-btn" id="btn-bg">${state.cameraPassthrough ? 'Cam On' : 'Cam Off'}</button>
           <button class="icon-btn" id="btn-abort">Exit</button>
         </div>
       </div>
 
-      <div class="beacon-stage ${!state.solidBackdrop && state.activeMode === 'arcore' ? 'translucent' : ''} ${state.easyMode ? 'easy-docked' : ''}">
+      <div class="beacon-stage ${state.cameraPassthrough && state.activeMode === 'arcore' ? 'translucent' : ''} ${state.easyMode ? 'easy-docked' : ''}">
         <div id="beacon-face-host">
           ${renderBeaconFace(state.selectedModel, initialReading, lowestReadingM)}
         </div>
@@ -550,7 +546,7 @@ function renderSearching(): void {
     render();
   });
   document.getElementById('btn-bg')?.addEventListener('click', () => {
-    state.solidBackdrop = !state.solidBackdrop;
+    state.cameraPassthrough = !state.cameraPassthrough;
     render();
   });
   document.getElementById('btn-abort')?.addEventListener('click', () => {
@@ -664,7 +660,7 @@ function renderResult(): void {
           </div>
 
           <div class="radar-wrap">
-            ${renderDebriefRadarSVG(session.area, r, state.showEndField, state.theme === 'light')}
+            ${renderDebriefRadarSVG(session.area, r, state.showEndField)}
             <div class="radar-legend">
               <span><i class="legend-dot" style="background:#f97316"></i>Beacon</span>
               <span><i class="legend-dot" style="background:#38bdf8"></i>Probe</span>

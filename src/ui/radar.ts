@@ -13,8 +13,7 @@ import type { ProbeResult, Vec3 } from '../sim/types';
 export function renderDebriefRadarSVG(
   area: SearchAreaBounds,
   result: ProbeResult,
-  showRfField = true,
-  lightTheme = false
+  showRfField = true
 ): string {
   const size = 260;
   const pad = 22;
@@ -72,18 +71,6 @@ export function renderDebriefRadarSVG(
   const strikeR = Math.max(4, 0.5 * scale);
   const closeR = Math.max(8, 1.0 * scale);
 
-  const rfStroke = lightTheme ? 'rgba(126,34,206,0.68)' : 'rgba(192,132,252,0.52)';
-  const bgFill = lightTheme ? '#f8fafc' : '#09101c';
-  const bgStroke = lightTheme ? '#94a3b8' : '#1e293b';
-  const areaFill = lightTheme ? 'rgba(2,132,199,0.08)' : 'rgba(56,189,248,0.06)';
-  const areaStroke = lightTheme ? 'rgba(2,132,199,0.75)' : 'rgba(56,189,248,0.5)';
-  const trailStroke = lightTheme ? '#1d4ed8' : '#60a5fa';
-  const errStroke = lightTheme ? '#b45309' : '#facc15';
-  const closeStroke = lightTheme ? 'rgba(180,83,9,0.55)' : 'rgba(250,204,21,0.35)';
-  const strikeFill = lightTheme ? 'rgba(22,163,74,0.2)' : 'rgba(34,197,94,0.16)';
-  const strikeStroke = lightTheme ? '#15803d' : 'rgba(34,197,94,0.75)';
-  const pinOutline = lightTheme ? '#0f172a' : '#ffffff';
-
   let fieldLoopsSvg = '';
   if (showRfField) {
     const span = Math.max(area.widthM, area.lengthM);
@@ -98,7 +85,7 @@ export function renderDebriefRadarSVG(
           .map(map)
           .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
           .join(' ');
-        return `<polyline points="${d}" fill="none" stroke="${rfStroke}" stroke-width="${lightTheme ? '1.6' : '1.35'}" stroke-dasharray="4 3"/>`;
+        return `<polyline points="${d}" fill="none" stroke="rgba(126,34,206,0.72)" stroke-width="1.6" stroke-dasharray="4 3"/>`;
       })
       .join('');
   }
@@ -110,17 +97,17 @@ export function renderDebriefRadarSVG(
           <rect x="2" y="2" width="${size - 4}" height="${size - 4}" rx="10"/>
         </clipPath>
       </defs>
-      <rect x="0" y="0" width="${size}" height="${size}" rx="12" fill="${bgFill}" stroke="${bgStroke}" stroke-width="1.5"/>
+      <rect x="0" y="0" width="${size}" height="${size}" rx="12" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
       <g clip-path="url(#radar-clip)">
-        <polygon points="${cornersSvg}" fill="${areaFill}" stroke="${areaStroke}" stroke-width="1.6" stroke-dasharray="5 4"/>
+        <polygon points="${cornersSvg}" fill="rgba(2,132,199,0.08)" stroke="rgba(2,132,199,0.75)" stroke-width="1.6" stroke-dasharray="5 4"/>
         ${fieldLoopsSvg}
-        <circle cx="${txPt.x.toFixed(1)}" cy="${txPt.y.toFixed(1)}" r="${closeR.toFixed(1)}" fill="none" stroke="${closeStroke}" stroke-width="1.3" stroke-dasharray="3 3"/>
-        <circle cx="${txPt.x.toFixed(1)}" cy="${txPt.y.toFixed(1)}" r="${strikeR.toFixed(1)}" fill="${strikeFill}" stroke="${strikeStroke}" stroke-width="1.6"/>
-        <polyline points="${trailSvg}" fill="none" stroke="${trailStroke}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
-        <line x1="${probePt.x.toFixed(1)}" y1="${probePt.y.toFixed(1)}" x2="${txPt.x.toFixed(1)}" y2="${txPt.y.toFixed(1)}" stroke="${errStroke}" stroke-width="2.2" stroke-dasharray="4 3"/>
-        <circle cx="${startPt.x.toFixed(1)}" cy="${startPt.y.toFixed(1)}" r="4.5" fill="${lightTheme ? '#475569' : '#94a3b8'}"/>
-        <circle cx="${txPt.x.toFixed(1)}" cy="${txPt.y.toFixed(1)}" r="6" fill="#ea580c" stroke="${pinOutline}" stroke-width="1.8"/>
-        <circle cx="${probePt.x.toFixed(1)}" cy="${probePt.y.toFixed(1)}" r="5.5" fill="${lightTheme ? '#0284c7' : '#38bdf8'}" stroke="${pinOutline}" stroke-width="1.8"/>
+        <circle cx="${txPt.x.toFixed(1)}" cy="${txPt.y.toFixed(1)}" r="${closeR.toFixed(1)}" fill="none" stroke="rgba(180,83,9,0.55)" stroke-width="1.3" stroke-dasharray="3 3"/>
+        <circle cx="${txPt.x.toFixed(1)}" cy="${txPt.y.toFixed(1)}" r="${strikeR.toFixed(1)}" fill="rgba(22,163,74,0.2)" stroke="#15803d" stroke-width="1.6"/>
+        <polyline points="${trailSvg}" fill="none" stroke="#1d4ed8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+        <line x1="${probePt.x.toFixed(1)}" y1="${probePt.y.toFixed(1)}" x2="${txPt.x.toFixed(1)}" y2="${txPt.y.toFixed(1)}" stroke="#b45309" stroke-width="2.2" stroke-dasharray="4 3"/>
+        <circle cx="${startPt.x.toFixed(1)}" cy="${startPt.y.toFixed(1)}" r="4.5" fill="#475569"/>
+        <circle cx="${txPt.x.toFixed(1)}" cy="${txPt.y.toFixed(1)}" r="6" fill="#ea580c" stroke="#0f172a" stroke-width="1.8"/>
+        <circle cx="${probePt.x.toFixed(1)}" cy="${probePt.y.toFixed(1)}" r="5.5" fill="#0284c7" stroke="#0f172a" stroke-width="1.8"/>
       </g>
     </svg>`;
 }
