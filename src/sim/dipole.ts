@@ -259,11 +259,18 @@ export function traceLocalFluxSegment(
         z: cur.z + d1.z * (stepM * 0.5),
       };
       const d2 = alignDir(getHorizontalFluxTangent(mid, transmitter), d1);
-      cur = {
+      const next: Vec3 = {
         x: cur.x + d2.x * stepM,
         y: groundY,
         z: cur.z + d2.z * stepM,
       };
+      const nextDist = Math.hypot(
+        next.x - transmitter.surfacePosition.x,
+        next.z - transmitter.surfacePosition.z
+      );
+      if (dirSign === 1 && nextDist > distToSurf + 1e-4) break;
+      if (dirSign === -1 && nextDist < distToSurf - 1e-4) break;
+      cur = next;
       prevDir = d2;
       out.push(cur);
     }
