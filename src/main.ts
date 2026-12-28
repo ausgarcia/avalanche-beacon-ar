@@ -131,7 +131,7 @@ function handlePoseUpdate(pose: Pose6DoF): void {
     latestReading?.hasSignal
   ) {
     const center = { x: pose.position.x, y: session.area.groundY, z: pose.position.z };
-    const traced = traceLocalFluxSegment(center, session.transmitter, 1.5, 0.25);
+    const traced = traceLocalFluxSegment(center, session.transmitter, 4.5, 0.3);
     liveFluxSegment = { points: traced.points, tangent: traced.tangent, center };
   }
 

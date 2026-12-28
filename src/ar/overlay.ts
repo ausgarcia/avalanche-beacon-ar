@@ -177,22 +177,27 @@ export class AROverlayRenderer {
   ): void {
     const ctx = this.ctx;
     ctx.save();
-    ctx.strokeStyle = 'rgba(216, 180, 254, 0.92)';
-    ctx.lineWidth = 3.5;
     ctx.lineCap = 'round';
+    // Soft violet outer glow so the curved flux line stands out on camera or dark sim ground
+    ctx.strokeStyle = 'rgba(168, 85, 247, 0.38)';
+    ctx.lineWidth = 8;
     for (let i = 0; i < seg.points.length - 1; i++) {
       this.drawClippedSegment(seg.points[i], seg.points[i + 1], project);
     }
 
-    const ahead: Vec3 = {
-      x: seg.center.x + seg.tangent.x * 0.55,
-      y: seg.center.y,
-      z: seg.center.z + seg.tangent.z * 0.55,
-    };
-    const sp0 = project(seg.center);
-    const sp1 = project(ahead);
-    if (sp0.visible && sp1.visible) {
-      this.drawScreenArrowhead(sp0.x, sp0.y, sp1.x, sp1.y, '#e9d5ff', 9);
+    ctx.strokeStyle = 'rgba(233, 213, 255, 0.95)';
+    ctx.lineWidth = 3;
+    for (let i = 0; i < seg.points.length - 1; i++) {
+      this.drawClippedSegment(seg.points[i], seg.points[i + 1], project);
+    }
+
+    // Draw directional arrowheads along the flux line so curvature is visible ahead of the user
+    for (let i = 3; i < seg.points.length - 1; i += 4) {
+      const sp0 = project(seg.points[i - 1]);
+      const sp1 = project(seg.points[i]);
+      if (sp0.visible && sp1.visible) {
+        this.drawScreenArrowhead(sp0.x, sp0.y, sp1.x, sp1.y, '#f3e8ff', 9);
+      }
     }
     ctx.restore();
   }
