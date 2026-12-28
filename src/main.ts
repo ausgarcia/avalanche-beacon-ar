@@ -101,6 +101,7 @@ async function startPractice(): Promise<void> {
   state.activeMode = mode;
   state.screen = 'searching';
   setCameraBodyClass(mode === 'arcore');
+  window.scrollTo(0, 0);
   render();
 }
 
@@ -373,15 +374,27 @@ function renderSetup(): void {
     });
   });
 
-  appEl.querySelectorAll<HTMLButtonElement>('[data-brand]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const brand = btn.dataset.brand as BeaconBrandId;
+  appEl.querySelectorAll<HTMLButtonElement>('[data-brand]').forEach((btn, idx, list) => {
+    const selectBrand = (brand: BeaconBrandId, focusTab: boolean) => {
       state.selectedBrand = brand;
       const models = getModelsForBrand(brand);
       if (models.length > 0 && !models.some((m) => m.id === state.selectedModel)) {
         state.selectedModel = models[0].id;
       }
       render();
+      if (focusTab) {
+        appEl.querySelector<HTMLButtonElement>(`[data-brand="${brand}"]`)?.focus();
+      }
+    };
+    btn.addEventListener('click', () => {
+      selectBrand(btn.dataset.brand as BeaconBrandId, true);
+    });
+    btn.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        e.preventDefault();
+        const nextIdx = (idx + (e.key === 'ArrowRight' ? 1 : list.length - 1)) % list.length;
+        selectBrand(list[nextIdx].dataset.brand as BeaconBrandId, true);
+      }
     });
   });
 
