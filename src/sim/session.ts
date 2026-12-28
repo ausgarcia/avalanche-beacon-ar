@@ -1,0 +1,224 @@
+import { getHorizontalBasis, normalize } from './dipole';
+import type { Pose6DoF, ProbeGrade, ProbeResult, SpaceConfig, SpawnedTransmitter, Vec3 } from './types';
+
+export interface SearchAreaBounds {
+  /** World-space origin where the user started */
+  origin: Vec3;
+  /** Ground plane Y coordinate */
+  groundY: number;
+  /** Horizontal forward unit vector of the area */
+  forward: Vec3;
+  /** Horizontal right unit vector of the area */
+  right: Vec3;
+  widthM: number;
+  lengthM: number;
+  /** 4 corners of the search area on the ground plane (BL, BR, TR, TL) */
+  corners: [Vec3, Vec3, Vec3, Vec3];
+}
+
+export function createSearchArea(startPose: Pose6DoF, config: SpaceConfig): SearchAreaBounds {
+  const { forward, right } = getHorizontalBasis(startPose.rotation);
+  const origin: Vec3 = {
+    x: startPose.position.x,
+    y: startPose.groundY,
+    z: startPose.position.z,
+  };
+
+  const halfW = config.widthM / 2;
+  const len = config.lengthM;
+
+  const pt = (rOff: number, fOff: number): Vec3 => ({
+    x: origin.x + right.x * rOff + forward.x * fOff,
+    y: startPose.groundY,
+    z: origin.z + right.z * rOff + forward.z * fOff,
+  });
+
+  // Area extends forward from the user's starting edge (with 0.5m behind so user stands inside edge)
+  const corners: [Vec3, Vec3, Vec3, Vec3] = [
+    pt(-halfW, 0),
+    pt(halfW, 0),
+    pt(halfW, len),
+    pt(-halfW, len),
+  ];
+
+  return {
+    origin,
+    groundY: startPose.groundY,
+    forward,
+    right,
+    widthM: config.widthM,
+    lengthM: config.lengthM,
+    corners,
+  };
+}
+
+/**
+ * Randomly spawn a buried beacon inside the open space at >= minSpawnDistanceM
+ * from the user's starting position.
+ */
+export function spawnTransmitter(
+  area: SearchAreaBounds,
+  config: SpaceConfig,
+  rng: () => number = Math.random
+): SpawnedTransmitter {
+  const edgeMargin = Math.min(0.4, area.widthM * 0.08, area.lengthM * 0.08);
+  const usableHalfW = Math.max(0.25, area.widthM / 2 - edgeMargin);
+  const usableLen = Math.max(0.5, area.lengthM - edgeMargin);
+
+  // Max possible horizontal distance inside usable rectangle from (0, 0)
+  const maxPossibleDist = Math.hypot(usableHalfW, usableLen);
+  const effectiveMinDist = Math.min(config.minSpawnDistanceM, maxPossibleDist * 0.92);
+
+  let chosenR = 0;
+  let chosenF = usableLen;
+  let found = false;
+
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const rOff = (rng() * 2 - 1) * usableHalfW;
+    const fOff = edgeMargin + rng() * (usableLen - edgeMargin);
+    const dist = Math.hypot(rOff, fOff);
+    if (dist >= effectiveMinDist) {
+      chosenR = rOff;
+      chosenF = fOff;
+      found = true;
+      break;
+    }
+  }
+
+  if (!found) {
+    // Deterministic fallback on the far arc inside the box
+    const side = rng() < 0.5 ? -1 : 1;
+    chosenR = side * usableHalfW * (0.4 + 0.6 * rng());
+    chosenF = Math.min(usableLen, Math.max(effectiveMinDist, usableLen * 0.85));
+  }
+
+  const burialDepthM =
+    config.burialDepthMinM +
+    rng() * Math.max(0, config.burialDepthMaxM - config.burialDepthMinM);
+
+  const surfaceX = area.origin.x + area.right.x * chosenR + area.forward.x * chosenF;
+  const surfaceZ = area.origin.z + area.right.z * chosenR + area.forward.z * chosenF;
+
+  const surfacePosition: Vec3 = {
+    x: surfaceX,
+    y: area.groundY,
+    z: surfaceZ,
+  };
+  const position: Vec3 = {
+    x: surfaceX,
+    y: area.groundY - burialDepthM,
+    z: surfaceZ,
+  };
+
+  // Random 3D dipole axis (mostly horizontal, +/- 35 deg tilt)
+  const azim = rng() * Math.PI * 2;
+  const elev = (rng() * 2 - 1) * ((35 * Math.PI) / 180);
+  const dipoleAxis = normalize({
+    x: Math.cos(elev) * Math.cos(azim),
+    y: Math.sin(elev),
+    z: Math.cos(elev) * Math.sin(azim),
+  });
+
+  return {
+    position,
+    surfacePosition,
+    dipoleAxis,
+    burialDepthM,
+    initialHorizontalDistanceM: Math.hypot(chosenR, chosenF),
+  };
+}
+
+export function gradeProbeError(horizontalErrorM: number): ProbeGrade {
+  if (horizontalErrorM <= 0.5) return 'strike';
+  if (horizontalErrorM <= 1.0) return 'close';
+  return 'miss';
+}
+
+export class SearchSession {
+  readonly area: SearchAreaBounds;
+  readonly transmitter: SpawnedTransmitter;
+  readonly config: SpaceConfig;
+  readonly startedAtMs: number;
+
+  private breadcrumbs: Vec3[] = [];
+  private pathLengthM = 0;
+  private signalAcquiredSec: number | null = null;
+  private lowestReadingM: number | null = null;
+
+  constructor(startPose: Pose6DoF, config: SpaceConfig, rng: () => number = Math.random, nowMs = Date.now()) {
+    this.config = config;
+    this.area = createSearchArea(startPose, config);
+    this.transmitter = spawnTransmitter(this.area, config, rng);
+    this.startedAtMs = nowMs;
+    this.breadcrumbs.push({
+      x: startPose.position.x,
+      y: startPose.groundY,
+      z: startPose.position.z,
+    });
+  }
+
+  recordStep(pose: Pose6DoF, displayDistanceM: number | null, nowMs = Date.now()): void {
+    const last = this.breadcrumbs[this.breadcrumbs.length - 1];
+    const step = Math.hypot(pose.position.x - last.x, pose.position.z - last.z);
+    if (step >= 0.25) {
+      this.pathLengthM += step;
+      this.breadcrumbs.push({
+        x: pose.position.x,
+        y: pose.groundY,
+        z: pose.position.z,
+      });
+    }
+
+    if (displayDistanceM !== null) {
+      if (this.signalAcquiredSec === null) {
+        this.signalAcquiredSec = Math.max(0, (nowMs - this.startedAtMs) / 1000);
+      }
+      if (this.lowestReadingM === null || displayDistanceM < this.lowestReadingM) {
+        this.lowestReadingM = displayDistanceM;
+      }
+    }
+  }
+
+  getBreadcrumbs(): readonly Vec3[] {
+    return this.breadcrumbs;
+  }
+
+  getElapsedSec(nowMs = Date.now()): number {
+    return Math.max(0, (nowMs - this.startedAtMs) / 1000);
+  }
+
+  probe(pose: Pose6DoF, nowMs = Date.now()): ProbeResult {
+    const probePosition: Vec3 = {
+      x: pose.position.x,
+      y: this.area.groundY,
+      z: pose.position.z,
+    };
+
+    const horizontalErrorM = Math.hypot(
+      probePosition.x - this.transmitter.surfacePosition.x,
+      probePosition.z - this.transmitter.surfacePosition.z
+    );
+    const slantErrorM = Math.hypot(
+      probePosition.x - this.transmitter.position.x,
+      probePosition.y - this.transmitter.position.y,
+      probePosition.z - this.transmitter.position.z
+    );
+
+    const last = this.breadcrumbs[this.breadcrumbs.length - 1];
+    const finalStep = Math.hypot(probePosition.x - last.x, probePosition.z - last.z);
+    const totalPath = this.pathLengthM + finalStep;
+
+    return {
+      probePosition,
+      transmitter: this.transmitter,
+      horizontalErrorM,
+      slantErrorM,
+      grade: gradeProbeError(horizontalErrorM),
+      elapsedSec: this.getElapsedSec(nowMs),
+      pathLengthM: totalPath,
+      signalAcquiredSec: this.signalAcquiredSec,
+      lowestReadingM: this.lowestReadingM,
+      breadcrumbs: [...this.breadcrumbs, probePosition],
+    };
+  }
+}

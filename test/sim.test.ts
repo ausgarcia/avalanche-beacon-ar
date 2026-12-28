@@ -1,0 +1,125 @@
+import { describe, expect, it } from 'vitest';
+import { computeDipoleField, evaluateBeaconReading, getHorizontalBasis } from '../src/sim/dipole';
+import { BEACON_MODELS, SPACE_PRESETS } from '../src/sim/models';
+import { SearchSession, createSearchArea, gradeProbeError, spawnTransmitter } from '../src/sim/session';
+import type { Pose6DoF } from '../src/sim/types';
+
+function makePose(x: number, y: number, z: number, yawRad = 0, groundY = 0): Pose6DoF {
+  // Yaw around Y axis: q = (0, sin(yaw/2), 0, cos(yaw/2))
+  return {
+    position: { x, y, z },
+    rotation: { x: 0, y: Math.sin(yawRad / 2), z: 0, w: Math.cos(yawRad / 2) },
+    trackingState: 'SIMULATED',
+    groundY,
+  };
+}
+
+describe('dipole physics', () => {
+  it('computes 1/r^3 decay along dipole axis', () => {
+    const b1 = computeDipoleField({ x: 0, y: 0, z: -2 }, { x: 0, y: 0, z: 1 });
+    const b2 = computeDipoleField({ x: 0, y: 0, z: -4 }, { x: 0, y: 0, z: 1 });
+    const mag1 = Math.hypot(b1.x, b1.y, b1.z);
+    const mag2 = Math.hypot(b2.x, b2.y, b2.z);
+    expect(mag1 / mag2).toBeCloseTo(8, 3);
+  });
+
+  it('points straight ahead when facing directly toward a collinear transmitter', () => {
+    const pose = makePose(0, 1.2, 0, 0, 0);
+    const tx = {
+      position: { x: 0, y: -0.8, z: -6 },
+      surfacePosition: { x: 0, y: 0, z: -6 },
+      dipoleAxis: { x: 0, y: 0, z: 1 },
+      burialDepthM: 0.8,
+      initialHorizontalDistanceM: 6,
+    };
+    const reading = evaluateBeaconReading(pose, tx, BEACON_MODELS.barryvox, 20);
+    expect(reading.hasSignal).toBe(true);
+    expect(Math.abs(reading.fluxBearingRad)).toBeLessThan(0.15);
+    expect(reading.isUTurn).toBe(false);
+  });
+
+  it('triggers U-turn when facing away from transmitter', () => {
+    const pose = makePose(0, 1.2, 0, Math.PI, 0);
+    const tx = {
+      position: { x: 0, y: -0.8, z: -6 },
+      surfacePosition: { x: 0, y: 0, z: -6 },
+      dipoleAxis: { x: 0, y: 0, z: 1 },
+      burialDepthM: 0.8,
+      initialHorizontalDistanceM: 6,
+    };
+    const reading = evaluateBeaconReading(pose, tx, BEACON_MODELS.barryvox, 20);
+    expect(reading.hasSignal).toBe(true);
+    expect(reading.isUTurn).toBe(true);
+  });
+
+  it('reports no signal outside effective signalRangeM', () => {
+    const pose = makePose(0, 1.2, 0, 0, 0);
+    const tx = {
+      position: { x: 0, y: -1, z: -30 },
+      surfacePosition: { x: 0, y: 0, z: -30 },
+      dipoleAxis: { x: 1, y: 0, z: 0 },
+      burialDepthM: 1,
+      initialHorizontalDistanceM: 30,
+    };
+    const reading = evaluateBeaconReading(pose, tx, BEACON_MODELS.barryvox, 14);
+    expect(reading.hasSignal).toBe(false);
+    expect(reading.displayDistanceM).toBeNull();
+  });
+
+  it('switches to fine search below model threshold', () => {
+    const pose = makePose(0, 0.3, -5.2, 0, 0);
+    const tx = {
+      position: { x: 0, y: -0.8, z: -6 },
+      surfacePosition: { x: 0, y: 0, z: -6 },
+      dipoleAxis: { x: 1, y: 0, z: 0 },
+      burialDepthM: 0.8,
+      initialHorizontalDistanceM: 6,
+    };
+    const reading = evaluateBeaconReading(pose, tx, BEACON_MODELS.tracker4, 15);
+    expect(reading.hasSignal).toBe(true);
+    expect(reading.isFineSearch).toBe(true);
+  });
+
+  it('extracts right-handed horizontal basis for identity pose', () => {
+    const { forward, right } = getHorizontalBasis({ x: 0, y: 0, z: 0, w: 1 });
+    expect(forward.z).toBeCloseTo(-1, 5);
+    expect(right.x).toBeCloseTo(1, 5);
+  });
+});
+
+describe('session spawning and probing', () => {
+  it('spawns transmitter inside area and >= minSpawnDistanceM across many trials', () => {
+    const startPose = makePose(0, 1.2, 0, 0, 0);
+    for (const preset of Object.values(SPACE_PRESETS)) {
+      const area = createSearchArea(startPose, preset);
+      for (let i = 0; i < 40; i++) {
+        const tx = spawnTransmitter(area, preset);
+        expect(tx.initialHorizontalDistanceM).toBeGreaterThanOrEqual(preset.minSpawnDistanceM - 0.05);
+        expect(Math.abs(tx.surfacePosition.x)).toBeLessThanOrEqual(preset.widthM / 2 + 1e-6);
+        expect(tx.surfacePosition.z).toBeLessThanOrEqual(0.01);
+        expect(tx.surfacePosition.z).toBeGreaterThanOrEqual(-preset.lengthM - 1e-6);
+      }
+    }
+  });
+
+  it('grades probe error accurately', () => {
+    expect(gradeProbeError(0.2)).toBe('strike');
+    expect(gradeProbeError(0.5)).toBe('strike');
+    expect(gradeProbeError(0.85)).toBe('close');
+    expect(gradeProbeError(1.5)).toBe('miss');
+  });
+
+  it('records breadcrumbs and evaluates final probe distance', () => {
+    const start = makePose(0, 1.2, 0, 0, 0);
+    const session = new SearchSession(start, SPACE_PRESETS.fine, () => 0.5, 1000);
+    session.recordStep(makePose(0, 1.2, -1, 0, 0), 3.0, 3000);
+    session.recordStep(makePose(0, 1.2, -2, 0, 0), 2.0, 5000);
+
+    const txSurf = session.transmitter.surfacePosition;
+    const result = session.probe(makePose(txSurf.x + 0.3, 1.2, txSurf.z, 0, 0), 8000);
+    expect(result.horizontalErrorM).toBeCloseTo(0.3, 3);
+    expect(result.grade).toBe('strike');
+    expect(result.elapsedSec).toBeCloseTo(7, 3);
+    expect(result.breadcrumbs.length).toBeGreaterThanOrEqual(3);
+  });
+});

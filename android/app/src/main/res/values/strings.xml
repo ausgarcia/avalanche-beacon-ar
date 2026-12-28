@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">BeaconAR</string>
+    <string name="title_activity_main">BeaconAR</string>
+    <string name="package_name">com.ausgarcia.beaconar</string>
+    <string name="custom_url_scheme">com.ausgarcia.beaconar</string>
+</resources>

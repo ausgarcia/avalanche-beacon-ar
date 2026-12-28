@@ -1,0 +1,543 @@
+import './styles.css';
+import { TrackerController, type TrackerMode } from './ar/bridge';
+import { AROverlayRenderer } from './ar/overlay';
+import { BeaconAudioEngine } from './audio/beeper';
+import { evaluateBeaconReading } from './sim/dipole';
+import { BEACON_MODELS, BEACON_MODEL_LIST, SPACE_PRESETS, SPACE_PRESET_LIST } from './sim/models';
+import { SearchSession } from './sim/session';
+import type { BeaconModelId, BeaconReading, Pose6DoF, ProbeResult, SpaceConfig, SpacePresetId } from './sim/types';
+import { renderBeaconFace } from './ui/beacons';
+import { renderDebriefRadarSVG } from './ui/radar';
+
+type Screen = 'setup' | 'searching' | 'result';
+
+interface AppState {
+  screen: Screen;
+  selectedPreset: SpacePresetId;
+  customConfig: SpaceConfig;
+  selectedModel: BeaconModelId;
+  preferredMode: TrackerMode;
+  activeMode: TrackerMode;
+  showBoundary: boolean;
+  solidBackdrop: boolean;
+  resultCollapsed: boolean;
+}
+
+const state: AppState = {
+  screen: 'setup',
+  selectedPreset: 'coarse_fine',
+  customConfig: {
+    presetId: 'custom',
+    label: 'Custom Space',
+    fidelity: 'Custom Size & Signal Range',
+    widthM: 12,
+    lengthM: 12,
+    minSpawnDistanceM: 5,
+    signalRangeM: 12,
+    burialDepthMinM: 0.5,
+    burialDepthMaxM: 1.1,
+  },
+  selectedModel: 'barryvox',
+  preferredMode: 'arcore',
+  activeMode: 'simulated',
+  showBoundary: true,
+  solidBackdrop: false,
+  resultCollapsed: false,
+};
+
+const appEl = document.getElementById('app')!;
+const canvasEl = document.getElementById('ar-canvas') as HTMLCanvasElement;
+const overlay = new AROverlayRenderer(canvasEl);
+const tracker = new TrackerController();
+const audio = new BeaconAudioEngine();
+
+let session: SearchSession | null = null;
+let latestPose: Pose6DoF | null = null;
+let latestReading: BeaconReading | null = null;
+let probeResult: ProbeResult | null = null;
+let lowestReadingM: number | null = null;
+let hudLastRenderMs = 0;
+
+function getActiveSpaceConfig(): SpaceConfig {
+  if (state.selectedPreset === 'custom') return state.customConfig;
+  return SPACE_PRESETS[state.selectedPreset];
+}
+
+function setCameraBodyClass(liveAR: boolean): void {
+  document.body.classList.toggle('ar-camera-live', liveAR);
+}
+
+async function startPractice(): Promise<void> {
+  audio.unlock();
+  probeResult = null;
+  session = null;
+  latestPose = null;
+  latestReading = null;
+  lowestReadingM = null;
+  state.resultCollapsed = false;
+
+  const mode = await tracker.start(state.preferredMode, handlePoseUpdate);
+  state.activeMode = mode;
+  state.screen = 'searching';
+  setCameraBodyClass(mode === 'arcore');
+  render();
+}
+
+function handlePoseUpdate(pose: Pose6DoF): void {
+  latestPose = pose;
+  const config = getActiveSpaceConfig();
+  const model = BEACON_MODELS[state.selectedModel];
+
+  // Wait until tracking is active (or simulated) before spawning the beacon at user's origin
+  if (!session && (pose.trackingState === 'TRACKING' || pose.trackingState === 'SIMULATED')) {
+    session = new SearchSession(pose, config);
+  }
+
+  if (session && state.screen === 'searching') {
+    const reading = evaluateBeaconReading(pose, session.transmitter, model, config.signalRangeM);
+    latestReading = reading;
+    session.recordStep(pose, reading.displayDistanceM);
+    if (reading.displayDistanceM !== null) {
+      if (lowestReadingM === null || reading.displayDistanceM < lowestReadingM) {
+        lowestReadingM = reading.displayDistanceM;
+      }
+    }
+    audio.update(reading, model);
+  }
+
+  // Always render 3D AR canvas at full frame rate
+  overlay.render({
+    pose: latestPose,
+    area: session?.area ?? null,
+    breadcrumbs: session?.getBreadcrumbs() ?? [],
+    probeResult,
+    isSimulated: state.activeMode === 'simulated',
+    showBoundary: state.showBoundary,
+  });
+
+  // Update DOM HUD at ~15 Hz during active search to keep layout fast
+  const now = performance.now();
+  if (state.screen === 'searching' && now - hudLastRenderMs > 65) {
+    hudLastRenderMs = now;
+    updateSearchHudInPlace();
+  }
+}
+
+function triggerProbe(): void {
+  if (!session || !latestPose) return;
+  probeResult = session.probe(latestPose);
+  state.screen = 'result';
+  state.resultCollapsed = false;
+  audio.playProbeTone(probeResult.grade === 'strike');
+  if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+    navigator.vibrate(probeResult.grade === 'strike' ? [40, 40, 80] : 60);
+  }
+  render();
+}
+
+async function returnToSetup(): Promise<void> {
+  await tracker.stop();
+  session = null;
+  probeResult = null;
+  latestPose = null;
+  latestReading = null;
+  state.screen = 'setup';
+  setCameraBodyClass(false);
+  overlay.render({
+    pose: null,
+    area: null,
+    breadcrumbs: [],
+    probeResult: null,
+    isSimulated: false,
+    showBoundary: false,
+  });
+  render();
+}
+
+function updateSearchHudInPlace(): void {
+  const faceHost = document.getElementById('beacon-face-host');
+  const timerEl = document.getElementById('hud-timer');
+  const trackEl = document.getElementById('hud-track-label');
+  const trackDot = document.getElementById('hud-track-dot');
+  const probeBtn = document.getElementById('btn-probe') as HTMLButtonElement | null;
+
+  if (timerEl && session) {
+    timerEl.textContent = formatTime(session.getElapsedSec());
+  }
+  if (trackEl && trackDot && latestPose) {
+    const isOk = latestPose.trackingState === 'TRACKING' || latestPose.trackingState === 'SIMULATED';
+    trackDot.className = `hud-dot ${isOk ? '' : 'warn'}`;
+    trackEl.textContent =
+      state.activeMode === 'arcore'
+        ? isOk
+          ? 'ARCore 6DoF'
+          : 'Scanning floor…'
+        : 'Virtual Walk';
+  }
+  if (probeBtn) {
+    probeBtn.disabled = !session || !latestPose;
+  }
+  if (faceHost && latestReading) {
+    faceHost.innerHTML = renderBeaconFace(state.selectedModel, latestReading, lowestReadingM);
+  }
+}
+
+function formatTime(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+function render(): void {
+  if (state.screen === 'setup') {
+    renderSetup();
+  } else if (state.screen === 'searching') {
+    renderSearching();
+  } else {
+    renderResult();
+  }
+}
+
+function renderSetup(): void {
+  const nativeOk = tracker.isNativeSupported();
+  const cfg = state.customConfig;
+
+  appEl.innerHTML = `
+    <div class="setup-screen">
+      <div class="app-header">
+        <div>
+          <h1 class="app-title">Beacon<span>AR</span></h1>
+          <p class="app-subtitle">Solo avalanche search trainer • 457 kHz dipole sim</p>
+        </div>
+        <span class="tracking-badge ${nativeOk ? '' : 'sim'}">
+          ${nativeOk ? 'ARCore Ready' : 'Sim Mode'}
+        </span>
+      </div>
+
+      <div class="section-label">1. Open Space &amp; Search Fidelity</div>
+      <div class="card-grid">
+        ${SPACE_PRESET_LIST.map(
+          (p) => `
+          <button class="choice-card ${state.selectedPreset === p.presetId ? 'selected' : ''}" data-preset="${p.presetId}">
+            <div class="choice-top">
+              <span class="choice-title">${p.label}</span>
+              <span class="choice-meta">Min ${p.minSpawnDistanceM}m • Range ${p.signalRangeM}m</span>
+            </div>
+            <div class="choice-sub">${p.fidelity} • Burial ${p.burialDepthMinM}–${p.burialDepthMaxM}m</div>
+          </button>`
+        ).join('')}
+        <button class="choice-card ${state.selectedPreset === 'custom' ? 'selected' : ''}" data-preset="custom">
+          <div class="choice-top">
+            <span class="choice-title">Custom Space (${cfg.widthM} × ${cfg.lengthM} m)</span>
+            <span class="choice-meta">Min ${cfg.minSpawnDistanceM}m • Range ${cfg.signalRangeM}m</span>
+          </div>
+          <div class="choice-sub">Dial in exact park/yard dimensions and signal acquisition range</div>
+        </button>
+      </div>
+
+      ${
+        state.selectedPreset === 'custom'
+          ? `
+        <div class="custom-panel">
+          <div class="slider-row">
+            <div class="slider-head"><span>Width</span><strong>${cfg.widthM} m</strong></div>
+            <input type="range" id="sl-width" min="3" max="60" step="1" value="${cfg.widthM}" />
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span>Length (forward)</span><strong>${cfg.lengthM} m</strong></div>
+            <input type="range" id="sl-length" min="3" max="60" step="1" value="${cfg.lengthM}" />
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span>Min Spawn Distance</span><strong>${cfg.minSpawnDistanceM} m</strong></div>
+            <input type="range" id="sl-min" min="1.5" max="${Math.max(2, Math.round(Math.hypot(cfg.widthM / 2, cfg.lengthM) * 0.85))}" step="0.5" value="${cfg.minSpawnDistanceM}" />
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span>Signal Acquisition Range</span><strong>${cfg.signalRangeM} m</strong></div>
+            <input type="range" id="sl-range" min="4" max="70" step="1" value="${cfg.signalRangeM}" />
+          </div>
+        </div>`
+          : ''
+      }
+
+      <div class="section-label">2. Avalanche Beacon Model</div>
+      <div class="model-grid">
+        ${BEACON_MODEL_LIST.map(
+          (m) => `
+          <button class="choice-card ${state.selectedModel === m.id ? 'selected' : ''}" data-model="${m.id}">
+            <div class="choice-title">
+              <span class="model-swatch swatch-${m.id}"></span>${m.name}
+            </div>
+            <div class="choice-meta" style="margin-top:2px">${m.brand}</div>
+            <div class="choice-sub">${m.tagline}</div>
+          </button>`
+        ).join('')}
+      </div>
+
+      <div class="mode-row">
+        <div class="mode-row-text">
+          <strong>Tracking Mode</strong>
+          ${nativeOk ? 'Use ARCore camera tracking outdoors or Virtual Walk at a desk' : tracker.getNativeReason() || 'Virtual Walk simulator active'}
+        </div>
+        <div class="seg-toggle">
+          <button id="mode-ar" class="${state.preferredMode === 'arcore' && nativeOk ? 'active' : ''}" ${nativeOk ? '' : 'disabled'}>ARCore</button>
+          <button id="mode-sim" class="${state.preferredMode === 'simulated' || !nativeOk ? 'active' : ''}">Sim</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="setup-footer">
+      <button class="primary-btn" id="btn-start">SPAWN BEACON &amp; START SEARCH</button>
+    </div>
+  `;
+
+  appEl.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.selectedPreset = btn.dataset.preset as SpacePresetId;
+      render();
+    });
+  });
+
+  appEl.querySelectorAll<HTMLButtonElement>('[data-model]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.selectedModel = btn.dataset.model as BeaconModelId;
+      render();
+    });
+  });
+
+  const bindSlider = (id: string, onChange: (v: number) => void) => {
+    const el = document.getElementById(id) as HTMLInputElement | null;
+    el?.addEventListener('input', () => {
+      onChange(parseFloat(el.value));
+      render();
+    });
+  };
+  bindSlider('sl-width', (v) => (state.customConfig.widthM = v));
+  bindSlider('sl-length', (v) => (state.customConfig.lengthM = v));
+  bindSlider('sl-min', (v) => (state.customConfig.minSpawnDistanceM = v));
+  bindSlider('sl-range', (v) => (state.customConfig.signalRangeM = v));
+
+  document.getElementById('mode-ar')?.addEventListener('click', () => {
+    state.preferredMode = 'arcore';
+    render();
+  });
+  document.getElementById('mode-sim')?.addEventListener('click', () => {
+    state.preferredMode = 'simulated';
+    render();
+  });
+  document.getElementById('btn-start')?.addEventListener('click', () => {
+    void startPractice();
+  });
+}
+
+function renderSearching(): void {
+  const initialReading: BeaconReading = latestReading ?? {
+    hasSignal: false,
+    displayDistanceM: null,
+    trueSlantDistanceM: 99,
+    trueHorizontalDistanceM: 99,
+    fluxBearingRad: 0,
+    isUTurn: false,
+    isFineSearch: false,
+    signalStrength: 0,
+    beepIntervalMs: null,
+  };
+
+  appEl.innerHTML = `
+    <div class="search-screen ${state.solidBackdrop ? 'solid-backdrop' : ''}">
+      <div class="hud-top">
+        <div class="hud-pill">
+          <span id="hud-track-dot" class="hud-dot"></span>
+          <span id="hud-track-label">${state.activeMode === 'arcore' ? 'ARCore 6DoF' : 'Virtual Walk'}</span>
+          <span style="opacity:0.4">•</span>
+          <span id="hud-timer">0:00</span>
+        </div>
+        <div class="hud-actions">
+          <button class="icon-btn" id="btn-mute">${audio.isMuted() ? 'Muted' : 'Sound'}</button>
+          <button class="icon-btn" id="btn-bg">${state.solidBackdrop ? 'AR View' : 'Dark UI'}</button>
+          <button class="icon-btn" id="btn-abort">Exit</button>
+        </div>
+      </div>
+
+      <div class="beacon-stage ${!state.solidBackdrop && state.activeMode === 'arcore' ? 'translucent' : ''}">
+        <div id="beacon-face-host">
+          ${renderBeaconFace(state.selectedModel, initialReading, lowestReadingM)}
+        </div>
+      </div>
+
+      <div class="hud-bottom">
+        ${
+          state.activeMode === 'simulated'
+            ? `
+          <div class="sim-pad" aria-label="Virtual walk controls">
+            <button class="sim-btn" id="sim-left">↺ Turn L</button>
+            <button class="sim-btn" id="sim-fwd">▲ Walk</button>
+            <button class="sim-btn" id="sim-back">▼ Back</button>
+            <button class="sim-btn" id="sim-right">Turn R ↻</button>
+          </div>`
+            : ''
+        }
+        <button class="probe-btn" id="btn-probe">START PROBING (GUESS HERE)</button>
+      </div>
+    </div>
+  `;
+
+  document.getElementById('btn-mute')?.addEventListener('click', () => {
+    audio.setMuted(!audio.isMuted());
+    render();
+  });
+  document.getElementById('btn-bg')?.addEventListener('click', () => {
+    state.solidBackdrop = !state.solidBackdrop;
+    render();
+  });
+  document.getElementById('btn-abort')?.addEventListener('click', () => {
+    void returnToSetup();
+  });
+  document.getElementById('btn-probe')?.addEventListener('click', () => {
+    triggerProbe();
+  });
+
+  bindHoldButton('sim-fwd', 1, 0, 0);
+  bindHoldButton('sim-back', -1, 0, 0);
+  bindHoldButton('sim-left', 0, 0, 1);
+  bindHoldButton('sim-right', 0, 0, -1);
+}
+
+function bindHoldButton(id: string, fwd: number, right: number, turn: number): void {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const start = (e: Event) => {
+    e.preventDefault();
+    tracker.setSimInput(fwd, right, turn);
+  };
+  const stop = () => tracker.setSimInput(0, 0, 0);
+  el.addEventListener('pointerdown', start);
+  el.addEventListener('pointerup', stop);
+  el.addEventListener('pointercancel', stop);
+  el.addEventListener('pointerleave', stop);
+}
+
+function renderResult(): void {
+  if (!probeResult || !session) return;
+  const r = probeResult;
+
+  const verdictLabel =
+    r.grade === 'strike'
+      ? 'PROBE STRIKE (≤ 0.5m)'
+      : r.grade === 'close'
+      ? 'SPIRAL HIT (≤ 1.0m)'
+      : 'MISSED (> 1.0m)';
+
+  const verdictClass =
+    r.grade === 'strike' ? 'verdict-strike' : r.grade === 'close' ? 'verdict-close' : 'verdict-miss';
+
+  appEl.innerHTML = `
+    <div class="result-overlay">
+      <div class="result-top-bar">
+        <span class="hud-pill">AR Reveal Active</span>
+        <button class="icon-btn" id="btn-toggle-card">
+          ${state.resultCollapsed ? 'Show Summary' : 'Inspect AR'}
+        </button>
+      </div>
+
+      <div class="result-card ${state.resultCollapsed ? 'collapsed' : ''}">
+        <div class="verdict-row">
+          <span class="verdict-badge ${verdictClass}">${verdictLabel}</span>
+          <span style="font-size:12px;color:var(--muted);font-weight:700">${BEACON_MODELS[state.selectedModel].name}</span>
+        </div>
+
+        <div class="error-big">${r.horizontalErrorM.toFixed(2)} m off</div>
+        <p class="error-sub">
+          ${
+            r.grade === 'strike'
+              ? 'Direct hit — your first probe would strike the target.'
+              : r.grade === 'close'
+              ? 'Close enough to hit on the first spiral ring (25–50 cm spacing).'
+              : 'Keep bracketing slowly along two perpendicular axes to find the lowest reading.'
+          }
+        </p>
+
+        ${
+          state.resultCollapsed
+            ? ''
+            : `
+          <div class="stats-grid">
+            <div class="stat-box">
+              <div class="stat-val">${r.transmitter.burialDepthM.toFixed(1)}m</div>
+              <div class="stat-lbl">Burial</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-val">${formatTime(r.elapsedSec)}</div>
+              <div class="stat-lbl">Time</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-val">${r.pathLengthM.toFixed(1)}m</div>
+              <div class="stat-lbl">Walked</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-val">${r.lowestReadingM !== null ? `${r.lowestReadingM.toFixed(1)}m` : '--'}</div>
+              <div class="stat-lbl">Low Read</div>
+            </div>
+          </div>
+
+          <div class="radar-wrap">
+            ${renderDebriefRadarSVG(session.area, r)}
+            <div class="radar-legend">
+              <span><i class="legend-dot" style="background:#f97316"></i>Beacon</span>
+              <span><i class="legend-dot" style="background:#38bdf8"></i>Your Probe</span>
+              <span><i class="legend-dot" style="background:#60a5fa"></i>Path</span>
+            </div>
+          </div>`
+        }
+
+        <div class="result-actions">
+          <button class="secondary-btn" id="btn-setup">Change Setup</button>
+          <button class="primary-btn" style="padding:12px 14px;font-size:14px" id="btn-again">New Spawn</button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  document.getElementById('btn-toggle-card')?.addEventListener('click', () => {
+    state.resultCollapsed = !state.resultCollapsed;
+    render();
+  });
+  document.getElementById('btn-setup')?.addEventListener('click', () => {
+    void returnToSetup();
+  });
+  document.getElementById('btn-again')?.addEventListener('click', () => {
+    void startPractice();
+  });
+}
+
+// Keyboard controls for desktop Virtual Walk testing (WASD / Arrow keys / Space to probe)
+const keysDown = new Set<string>();
+function syncKeyboardSim(): void {
+  if (state.activeMode !== 'simulated') return;
+  const fwd = (keysDown.has('KeyW') || keysDown.has('ArrowUp') ? 1 : 0) -
+              (keysDown.has('KeyS') || keysDown.has('ArrowDown') ? 1 : 0);
+  const turn = (keysDown.has('KeyA') || keysDown.has('ArrowLeft') ? 1 : 0) -
+               (keysDown.has('KeyD') || keysDown.has('ArrowRight') ? 1 : 0);
+  tracker.setSimInput(fwd, 0, turn);
+}
+
+window.addEventListener('keydown', (e) => {
+  if (state.screen === 'searching' && e.code === 'Space') {
+    e.preventDefault();
+    triggerProbe();
+    return;
+  }
+  keysDown.add(e.code);
+  syncKeyboardSim();
+});
+window.addEventListener('keyup', (e) => {
+  keysDown.delete(e.code);
+  syncKeyboardSim();
+});
+
+async function boot(): Promise<void> {
+  const status = await tracker.checkNativeSupport();
+  state.preferredMode = status.supported ? 'arcore' : 'simulated';
+  render();
+}
+
+void boot();
