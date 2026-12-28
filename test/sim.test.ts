@@ -7,7 +7,14 @@ import {
   getHorizontalFluxTangent,
   traceLocalFluxSegment,
 } from '../src/sim/dipole';
-import { BEACON_MODELS, SPACE_PRESETS } from '../src/sim/models';
+import {
+  BEACON_BRANDS,
+  BEACON_MODELS,
+  BEACON_MODEL_LIST,
+  SPACE_PRESETS,
+  getModelsForBrand,
+} from '../src/sim/models';
+import { renderBeaconFace } from '../src/ui/beacons';
 import {
   SearchSession,
   createSearchArea,
@@ -213,5 +220,30 @@ describe('session spawning and probing', () => {
     expect(result.grade).toBe('strike');
     expect(result.elapsedSec).toBeCloseTo(7, 3);
     expect(result.breadcrumbs.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('maps every beacon brand to valid models and renders all 9 beacon UIs', () => {
+    expect(BEACON_MODEL_LIST.length).toBe(9);
+    const totalFromBrands = BEACON_BRANDS.reduce(
+      (sum, b) => sum + getModelsForBrand(b.id).length,
+      0
+    );
+    expect(totalFromBrands).toBe(BEACON_MODEL_LIST.length);
+
+    const sampleReading = {
+      hasSignal: true,
+      displayDistanceM: 4.2,
+      trueSlantDistanceM: 4.3,
+      trueHorizontalDistanceM: 4.1,
+      fluxBearingRad: 0.3,
+      isUTurn: false,
+      isFineSearch: false,
+      signalStrength: 0.65,
+      beepIntervalMs: 360,
+    };
+    for (const model of BEACON_MODEL_LIST) {
+      const html = renderBeaconFace(model.id, sampleReading, 4.2);
+      expect(html).toContain('beacon-housing');
+    }
   });
 });

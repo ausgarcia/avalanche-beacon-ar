@@ -37,7 +37,18 @@ export class BeaconAudioEngine {
 
     if (nowMs - this.lastBeepMs >= reading.beepIntervalMs) {
       this.lastBeepMs = nowMs;
-      this.playBeep(model.beepFreqHz, reading.isFineSearch ? 55 : 80);
+      if (model.isAnalog) {
+        // Classic analog: loudness scales strongly with signal strength (no direction arrow)
+        const analogGain = 0.03 + Math.pow(reading.signalStrength, 1.4) * 0.24;
+        this.playBeep(model.beepFreqHz, 95, analogGain, 'sine');
+      } else {
+        // Barryvox S2 acoustic guidance raises pitch slightly when aligned straight on flux line
+        const alignedBonus =
+          model.id === 'barryvox_s2' && !reading.isFineSearch && !reading.isUTurn && Math.abs(reading.fluxBearingRad) < 0.32
+            ? 200
+            : 0;
+        this.playBeep(model.beepFreqHz + alignedBonus, reading.isFineSearch ? 55 : 80);
+      }
     }
 
     if (model.hasVoiceCues && nowMs - this.lastVoiceMs >= 3200) {
@@ -58,16 +69,21 @@ export class BeaconAudioEngine {
     }
   }
 
-  private playBeep(freqHz: number, durationMs: number): void {
+  private playBeep(
+    freqHz: number,
+    durationMs: number,
+    peakGain = 0.16,
+    wave: OscillatorType = 'triangle'
+  ): void {
     if (!this.ctx || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
-    osc.type = 'triangle';
+    osc.type = wave;
     osc.frequency.setValueAtTime(freqHz, now);
 
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.16, now + 0.008);
+    gain.gain.exponentialRampToValueAtTime(peakGain, now + 0.008);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + durationMs / 1000);
 
     osc.connect(gain);

@@ -3,9 +3,23 @@ import { TrackerController, type TrackerMode } from './ar/bridge';
 import { AROverlayRenderer } from './ar/overlay';
 import { BeaconAudioEngine } from './audio/beeper';
 import { evaluateBeaconReading, traceLocalFluxSegment } from './sim/dipole';
-import { BEACON_MODELS, BEACON_MODEL_LIST, SPACE_PRESETS, SPACE_PRESET_LIST } from './sim/models';
+import {
+  BEACON_BRANDS,
+  BEACON_MODELS,
+  SPACE_PRESETS,
+  SPACE_PRESET_LIST,
+  getModelsForBrand,
+} from './sim/models';
 import { SearchSession, getMaxValidMinSpawnDistance } from './sim/session';
-import type { BeaconModelId, BeaconReading, Pose6DoF, ProbeResult, SpaceConfig, SpacePresetId } from './sim/types';
+import type {
+  BeaconBrandId,
+  BeaconModelId,
+  BeaconReading,
+  Pose6DoF,
+  ProbeResult,
+  SpaceConfig,
+  SpacePresetId,
+} from './sim/types';
 import { renderBeaconFace } from './ui/beacons';
 import { renderDebriefRadarSVG } from './ui/radar';
 
@@ -15,6 +29,7 @@ interface AppState {
   screen: Screen;
   selectedPreset: SpacePresetId;
   customConfig: SpaceConfig;
+  selectedBrand: BeaconBrandId;
   selectedModel: BeaconModelId;
   preferredMode: TrackerMode;
   activeMode: TrackerMode;
@@ -39,6 +54,7 @@ const state: AppState = {
     burialDepthMinM: 0.5,
     burialDepthMaxM: 1.1,
   },
+  selectedBrand: 'mammut',
   selectedModel: 'barryvox',
   preferredMode: 'arcore',
   activeMode: 'simulated',
@@ -295,19 +311,32 @@ function renderSetup(): void {
           : ''
       }
 
-      <div class="section-label">2. Avalanche Beacon Model</div>
-      <div class="model-grid">
-        ${BEACON_MODEL_LIST.map(
-          (m) => `
-          <button class="choice-card ${state.selectedModel === m.id ? 'selected' : ''}" data-model="${m.id}">
-            <div class="choice-title">
-              <span class="model-swatch swatch-${m.id}"></span>${m.name}
-            </div>
-            <div class="choice-meta" style="margin-top:2px">${m.brand}</div>
-            <div class="choice-sub">${m.tagline}</div>
+      <div class="section-label">2. Avalanche Beacon Brand &amp; Model</div>
+      <div class="brand-pills" role="tablist" aria-label="Beacon brand">
+        ${BEACON_BRANDS.map(
+          (b) => `
+          <button class="brand-pill ${state.selectedBrand === b.id ? 'active' : ''}" data-brand="${b.id}" role="tab" aria-selected="${state.selectedBrand === b.id}">
+            ${b.label}
           </button>`
         ).join('')}
       </div>
+      ${(() => {
+        const brandModels = getModelsForBrand(state.selectedBrand);
+        return `<div class="model-grid ${brandModels.length === 1 ? 'single-col' : ''}">
+          ${brandModels
+            .map(
+              (m) => `
+            <button class="choice-card ${state.selectedModel === m.id ? 'selected' : ''}" data-model="${m.id}">
+              <div class="choice-title">
+                <span class="model-swatch swatch-${m.id}"></span>${m.name}
+              </div>
+              <div class="choice-meta" style="margin-top:2px">${m.brand} • ${m.realRangeM}m spec</div>
+              <div class="choice-sub">${m.tagline}</div>
+            </button>`
+            )
+            .join('')}
+        </div>`;
+      })()}
 
       <div class="mode-row">
         <div class="mode-row-text">
@@ -344,9 +373,22 @@ function renderSetup(): void {
     });
   });
 
+  appEl.querySelectorAll<HTMLButtonElement>('[data-brand]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const brand = btn.dataset.brand as BeaconBrandId;
+      state.selectedBrand = brand;
+      const models = getModelsForBrand(brand);
+      if (models.length > 0 && !models.some((m) => m.id === state.selectedModel)) {
+        state.selectedModel = models[0].id;
+      }
+      render();
+    });
+  });
+
   appEl.querySelectorAll<HTMLButtonElement>('[data-model]').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.selectedModel = btn.dataset.model as BeaconModelId;
+      state.selectedBrand = BEACON_MODELS[state.selectedModel].brandId;
       render();
     });
   });

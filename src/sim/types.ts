@@ -22,7 +22,24 @@ export interface Pose6DoF {
   projectionMatrix?: number[];
 }
 
-export type BeaconModelId = 'barryvox' | 'tracker4' | 'reconx' | 'diract';
+export type BeaconModelId =
+  | 'barryvox'
+  | 'barryvox_s2'
+  | 'tracker4'
+  | 'reconx'
+  | 'pieps_pro_ips'
+  | 'diract'
+  | 'ortovox_3plus'
+  | 'arva_neo'
+  | 'analog_f1';
+
+export type BeaconBrandId =
+  | 'mammut'
+  | 'bca'
+  | 'bd_pieps'
+  | 'ortovox'
+  | 'arva'
+  | 'analog';
 
 export type SpacePresetId = 'fine' | 'coarse_fine' | 'full' | 'custom';
 
@@ -41,6 +58,7 @@ export interface SpaceConfig {
 
 export interface BeaconModelSpec {
   id: BeaconModelId;
+  brandId: BeaconBrandId;
   name: string;
   brand: string;
   tagline: string;
@@ -48,6 +66,7 @@ export interface BeaconModelSpec {
   fineSearchThresholdM: number;
   beepFreqHz: number;
   hasVoiceCues: boolean;
+  isAnalog?: boolean;
 }
 
 export interface SpawnedTransmitter {
