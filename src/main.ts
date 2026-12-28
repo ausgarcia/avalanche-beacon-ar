@@ -437,7 +437,7 @@ function renderSearching(): void {
         </div>
       </div>
 
-      <div class="beacon-stage ${!state.solidBackdrop && state.activeMode === 'arcore' ? 'translucent' : ''}">
+      <div class="beacon-stage ${!state.solidBackdrop && state.activeMode === 'arcore' ? 'translucent' : ''} ${state.easyMode ? 'easy-docked' : ''}">
         <div id="beacon-face-host">
           ${renderBeaconFace(state.selectedModel, initialReading, lowestReadingM)}
         </div>

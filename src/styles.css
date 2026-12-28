@@ -385,6 +385,16 @@ body.ar-camera-live {
   opacity: 0.86;
 }
 
+.beacon-stage.easy-docked {
+  margin: auto 0 6px;
+}
+
+.beacon-stage.easy-docked #beacon-face-host {
+  transform: scale(0.76);
+  transform-origin: bottom center;
+  opacity: 0.92;
+}
+
 /* ===== Realistic Beacon Housings ===== */
 .beacon-housing {
   width: min(296px, 84vw);
