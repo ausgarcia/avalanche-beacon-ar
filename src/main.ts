@@ -84,17 +84,22 @@ async function startPractice(): Promise<void> {
   render();
 }
 
+function isPoseTracked(pose: Pose6DoF | null): pose is Pose6DoF {
+  return pose !== null && (pose.trackingState === 'TRACKING' || pose.trackingState === 'SIMULATED');
+}
+
 function handlePoseUpdate(pose: Pose6DoF): void {
   latestPose = pose;
   const config = getActiveSpaceConfig();
   const model = BEACON_MODELS[state.selectedModel];
+  const tracked = isPoseTracked(pose);
 
   // Wait until tracking is active (or simulated) before spawning the beacon at user's origin
-  if (!session && (pose.trackingState === 'TRACKING' || pose.trackingState === 'SIMULATED')) {
+  if (!session && tracked) {
     session = new SearchSession(pose, config);
   }
 
-  if (session && state.screen === 'searching') {
+  if (session && tracked && state.screen === 'searching') {
     const reading = evaluateBeaconReading(pose, session.transmitter, model, config.signalRangeM);
     latestReading = reading;
     session.recordStep(pose, reading.displayDistanceM);
@@ -125,7 +130,7 @@ function handlePoseUpdate(pose: Pose6DoF): void {
 }
 
 function triggerProbe(): void {
-  if (!session || !latestPose) return;
+  if (!session || !isPoseTracked(latestPose)) return;
   probeResult = session.probe(latestPose);
   state.screen = 'result';
   state.resultCollapsed = false;
@@ -176,7 +181,9 @@ function updateSearchHudInPlace(): void {
         : 'Virtual Walk';
   }
   if (probeBtn) {
-    probeBtn.disabled = !session || !latestPose;
+    const canProbe = Boolean(session && isPoseTracked(latestPose));
+    probeBtn.disabled = !canProbe;
+    probeBtn.textContent = canProbe ? 'START PROBING (GUESS HERE)' : 'WAITING FOR TRACKING…';
   }
   if (faceHost && latestReading) {
     faceHost.innerHTML = renderBeaconFace(state.selectedModel, latestReading, lowestReadingM);
