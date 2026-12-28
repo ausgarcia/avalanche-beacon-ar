@@ -209,14 +209,15 @@ export function getHorizontalFluxTangent(
 ): Vec3 {
   const r = sub(groundPos, transmitter.position);
   const B = computeDipoleField(r, transmitter.dipoleAxis);
+  const bHat = normalize(B);
   const dx = transmitter.surfacePosition.x - groundPos.x;
   const dz = transmitter.surfacePosition.z - groundPos.z;
-  const hLen = Math.hypot(B.x, B.z);
+  const hLen = Math.hypot(bHat.x, bHat.z);
   if (hLen > 1e-4) {
     // Orient the horizontal flux projection toward decreasing horizontal distance
     // to the transmitter's surface location (avoiding 3D vertical-component sign flips).
-    const sign = B.x * dx + B.z * dz >= 0 ? 1 : -1;
-    return { x: (B.x * sign) / hLen, y: 0, z: (B.z * sign) / hLen };
+    const sign = bHat.x * dx + bHat.z * dz >= 0 ? 1 : -1;
+    return { x: (bHat.x * sign) / hLen, y: 0, z: (bHat.z * sign) / hLen };
   }
   const dLen = Math.hypot(dx, dz);
   if (dLen > 1e-4) {
@@ -291,9 +292,10 @@ function getRawHorizontalFieldDir(
 ): Vec3 | null {
   const r = sub(groundPos, transmitter.position);
   const B = computeDipoleField(r, transmitter.dipoleAxis);
-  const hLen = Math.hypot(B.x, B.z);
-  if (hLen <= 1e-6) return null;
-  return { x: B.x / hLen, y: 0, z: B.z / hLen };
+  const bHat = normalize(B);
+  const hLen = Math.hypot(bHat.x, bHat.z);
+  if (hLen <= 1e-4) return null;
+  return { x: bHat.x / hLen, y: 0, z: bHat.z / hLen };
 }
 
 /**
@@ -320,7 +322,7 @@ export function generateDipoleFieldLoops(
   const maxStepsPerHalf = Math.max(12, Math.ceil(samplesPerLoop * 0.75));
   const maxRadius = Math.max(2.5, maxLoopReachM * 1.45);
 
-  const traceHalf = (seed: Vec3, dirSign: 1 | -1, stepM: number): Vec3[] => {
+  const traceHalf = (seed: Vec3, dirSign: 1 | -1, baseStepM: number, side: 1 | -1): Vec3[] => {
     const out: Vec3[] = [];
     let cur: Vec3 = { ...seed };
     const startDir = getRawHorizontalFieldDir(cur, transmitter);
@@ -328,6 +330,10 @@ export function generateDipoleFieldLoops(
     let prevDir = scale(startDir, dirSign);
 
     for (let i = 0; i < maxStepsPerHalf; i++) {
+      const curDist = Math.hypot(cur.x - cx, cur.z - cz);
+      // Shrink step size near the burial so RK2 integration does not overshoot across the dipole axis
+      const stepM = Math.min(baseStepM, Math.max(0.08, curDist * 0.35));
+
       const raw1 = getRawHorizontalFieldDir(cur, transmitter);
       if (!raw1) break;
       const d1 = scale(raw1, dirSign);
@@ -348,6 +354,10 @@ export function generateDipoleFieldLoops(
         y: cy,
         z: cur.z + d2.z * stepM,
       };
+      // Prevent numerical overshoot across the projected dipole axis
+      const sideCoord = (next.x - cx) * px + (next.z - cz) * pz;
+      if (sideCoord * side < 0) break;
+
       const distToSurf = Math.hypot(next.x - cx, next.z - cz);
       if (distToSurf > maxRadius) break;
 
@@ -370,8 +380,8 @@ export function generateDipoleFieldLoops(
         y: cy,
         z: cz + pz * side * L,
       };
-      const back = traceHalf(seed, -1, stepM).reverse();
-      const fwd = traceHalf(seed, 1, stepM);
+      const back = traceHalf(seed, -1, stepM, side).reverse();
+      const fwd = traceHalf(seed, 1, stepM, side);
       loops.push([...back, seed, ...fwd]);
     }
   }
