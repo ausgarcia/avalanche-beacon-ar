@@ -586,12 +586,15 @@ function syncKeyboardSim(): void {
 }
 
 window.addEventListener('keydown', (e) => {
-  if (state.screen === 'searching' && e.code === 'Space') {
+  const isInteractiveTarget =
+    e.target instanceof HTMLElement && Boolean(e.target.closest('button, input, select, textarea'));
+  if (state.screen === 'searching' && e.code === 'Space' && !isInteractiveTarget) {
     e.preventDefault();
     triggerProbe();
     return;
   }
   if (state.screen === 'searching' && state.activeMode === 'simulated' && e.code === 'KeyC') {
+    if (e.repeat) return;
     tracker.toggleSimLowHeight();
     render();
     return;
