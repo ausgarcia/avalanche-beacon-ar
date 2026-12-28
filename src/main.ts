@@ -482,6 +482,19 @@ function renderResult(): void {
         </button>
       </div>
 
+      ${
+        state.activeMode === 'simulated' && state.resultCollapsed
+          ? `
+        <div class="sim-pad" style="pointer-events:auto;margin-bottom:8px" aria-label="Virtual walk inspection controls">
+          <button class="sim-btn" id="res-sim-left">↺ L</button>
+          <button class="sim-btn" id="res-sim-fwd">▲ Walk</button>
+          <button class="sim-btn" id="res-sim-back">▼ Back</button>
+          <button class="sim-btn" id="res-sim-right">R ↻</button>
+          <button class="sim-btn ${tracker.isSimLowHeight() ? 'active' : ''}" id="res-sim-low">${tracker.isSimLowHeight() ? 'Stand' : 'Low'}</button>
+        </div>`
+          : ''
+      }
+
       <div class="result-card ${state.resultCollapsed ? 'collapsed' : ''}">
         <div class="verdict-row">
           <span class="verdict-badge ${verdictClass}">${verdictLabel}</span>
@@ -549,6 +562,15 @@ function renderResult(): void {
   });
   document.getElementById('btn-again')?.addEventListener('click', () => {
     void startPractice();
+  });
+
+  bindHoldButton('res-sim-fwd', 1, 0, 0);
+  bindHoldButton('res-sim-back', -1, 0, 0);
+  bindHoldButton('res-sim-left', 0, 0, 1);
+  bindHoldButton('res-sim-right', 0, 0, -1);
+  document.getElementById('res-sim-low')?.addEventListener('click', () => {
+    tracker.toggleSimLowHeight();
+    render();
   });
 }
 
