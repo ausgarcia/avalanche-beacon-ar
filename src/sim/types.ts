@@ -86,6 +86,16 @@ export interface BeaconReading {
 
 export type ProbeGrade = 'strike' | 'close' | 'miss';
 
+export interface DiscoveredFieldSample {
+  position: Vec3;
+  /** Unit horizontal tangent pointing toward decreasing distance along the flux line */
+  tangent: Vec3;
+  /** Normalized signal strength 0..1 */
+  strength: number;
+  /** Short local curved flux-line segment passing through position */
+  segment: Vec3[];
+}
+
 export interface ProbeResult {
   probePosition: Vec3;
   transmitter: SpawnedTransmitter;
@@ -97,4 +107,5 @@ export interface ProbeResult {
   signalAcquiredSec: number | null;
   lowestReadingM: number | null;
   breadcrumbs: Vec3[];
+  discoveredFieldSamples: DiscoveredFieldSample[];
 }

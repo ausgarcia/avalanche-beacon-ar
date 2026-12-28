@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { computeDipoleField, evaluateBeaconReading, getHorizontalBasis } from '../src/sim/dipole';
+import {
+  computeDipoleField,
+  evaluateBeaconReading,
+  generateDipoleFieldLoops,
+  getHorizontalBasis,
+  traceLocalFluxSegment,
+} from '../src/sim/dipole';
 import { BEACON_MODELS, SPACE_PRESETS } from '../src/sim/models';
 import {
   SearchSession,
@@ -90,6 +96,26 @@ describe('dipole physics', () => {
     const { forward, right } = getHorizontalBasis({ x: 0, y: 0, z: 0, w: 1 });
     expect(forward.z).toBeCloseTo(-1, 5);
     expect(right.x).toBeCloseTo(1, 5);
+  });
+
+  it('traces curved local flux segments and generates symmetric dipole field loops', () => {
+    const tx = {
+      position: { x: 0, y: -0.8, z: -6 },
+      surfacePosition: { x: 0, y: 0, z: -6 },
+      dipoleAxis: { x: 1, y: 0, z: 0 },
+      burialDepthM: 0.8,
+      initialHorizontalDistanceM: 6,
+    };
+    const seg = traceLocalFluxSegment({ x: 2, y: 0, z: -3 }, tx, 1.2, 0.3);
+    expect(seg.points.length).toBeGreaterThanOrEqual(5);
+    expect(Math.hypot(seg.tangent.x, seg.tangent.z)).toBeCloseTo(1, 4);
+
+    const loops = generateDipoleFieldLoops(tx, 6);
+    expect(loops.length).toBe(6); // 3 shells x 2 sides
+    for (const loop of loops) {
+      expect(loop.length).toBeGreaterThan(20);
+      expect(loop[0].y).toBe(0);
+    }
   });
 });
 

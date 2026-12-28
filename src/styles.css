@@ -1043,6 +1043,15 @@ body.ar-camera-live {
   margin-right: 4px;
 }
 
+.rf-explain {
+  margin: 6px 0 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: #cbd5e1;
+  text-align: center;
+  max-width: 280px;
+}
+
 .result-actions {
   display: grid;
   grid-template-columns: 1fr 1fr;

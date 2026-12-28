@@ -1,5 +1,6 @@
+import { generateDipoleFieldLoops } from '../sim/dipole';
 import type { SearchAreaBounds } from '../sim/session';
-import type { Pose6DoF, ProbeResult, Vec3 } from '../sim/types';
+import type { DiscoveredFieldSample, Pose6DoF, ProbeResult, Vec3 } from '../sim/types';
 
 interface ScreenPt {
   x: number;
@@ -47,6 +48,9 @@ function projectPoint(
 export class AROverlayRenderer {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
+  private cachedLoopsResult: ProbeResult | null = null;
+  private cachedLoopsGroundY = 0;
+  private cachedLoops: Vec3[][] = [];
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -73,6 +77,10 @@ export class AROverlayRenderer {
     probeResult: ProbeResult | null;
     isSimulated: boolean;
     showBoundary: boolean;
+    easyMode?: boolean;
+    discoveredFieldSamples?: readonly DiscoveredFieldSample[];
+    liveFluxSegment?: { points: Vec3[]; tangent: Vec3; center: Vec3 } | null;
+    showEndField?: boolean;
   }): void {
     this.resize();
     const w = this.canvas.clientWidth || window.innerWidth;
@@ -108,6 +116,21 @@ export class AROverlayRenderer {
       this.drawAreaBoundary(opts.area, project);
     }
 
+    // Easy Mode: draw progressive RF flux-line field discovered as the user moves
+    if (opts.easyMode && !opts.probeResult) {
+      if (opts.discoveredFieldSamples && opts.discoveredFieldSamples.length > 0) {
+        this.drawDiscoveredFieldSamples(opts.discoveredFieldSamples, project);
+      }
+      if (opts.liveFluxSegment) {
+        this.drawLiveFluxRibbon(opts.liveFluxSegment, project);
+      }
+    }
+
+    // End-of-search full magnetic dipole field loops in AR
+    if (opts.probeResult && opts.showEndField !== false) {
+      this.drawFullDipoleField(opts.probeResult, opts.area, project);
+    }
+
     // Draw breadcrumbs after probing (or subtle trail in sim)
     if (opts.probeResult || opts.isSimulated) {
       this.drawBreadcrumbs(opts.breadcrumbs, project, opts.probeResult ? 0.85 : 0.35);
@@ -117,6 +140,110 @@ export class AROverlayRenderer {
     if (opts.probeResult) {
       this.drawProbeReveal(opts.probeResult, project);
     }
+  }
+
+  private drawDiscoveredFieldSamples(
+    samples: readonly DiscoveredFieldSample[],
+    project: (p: Vec3) => ScreenPt
+  ): void {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (const s of samples) {
+      const alpha = 0.28 + s.strength * 0.55;
+      ctx.strokeStyle = `rgba(192, 132, 252, ${alpha.toFixed(2)})`;
+      ctx.lineWidth = 2.2;
+      for (let i = 0; i < s.segment.length - 1; i++) {
+        this.drawClippedSegment(s.segment[i], s.segment[i + 1], project);
+      }
+      // Small tangent arrowhead pointing toward decreasing distance along the flux line
+      const tip: Vec3 = {
+        x: s.position.x + s.tangent.x * 0.32,
+        y: s.position.y,
+        z: s.position.z + s.tangent.z * 0.32,
+      };
+      const spBase = project(s.position);
+      const spTip = project(tip);
+      if (spBase.visible && spTip.visible) {
+        this.drawScreenArrowhead(spBase.x, spBase.y, spTip.x, spTip.y, `rgba(216, 180, 254, ${alpha.toFixed(2)})`, 6);
+      }
+    }
+    ctx.restore();
+  }
+
+  private drawLiveFluxRibbon(
+    seg: { points: Vec3[]; tangent: Vec3; center: Vec3 },
+    project: (p: Vec3) => ScreenPt
+  ): void {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(216, 180, 254, 0.92)';
+    ctx.lineWidth = 3.5;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < seg.points.length - 1; i++) {
+      this.drawClippedSegment(seg.points[i], seg.points[i + 1], project);
+    }
+
+    const ahead: Vec3 = {
+      x: seg.center.x + seg.tangent.x * 0.55,
+      y: seg.center.y,
+      z: seg.center.z + seg.tangent.z * 0.55,
+    };
+    const sp0 = project(seg.center);
+    const sp1 = project(ahead);
+    if (sp0.visible && sp1.visible) {
+      this.drawScreenArrowhead(sp0.x, sp0.y, sp1.x, sp1.y, '#e9d5ff', 9);
+    }
+    ctx.restore();
+  }
+
+  private drawFullDipoleField(
+    result: ProbeResult,
+    area: SearchAreaBounds,
+    project: (p: Vec3) => ScreenPt
+  ): void {
+    if (
+      this.cachedLoopsResult !== result ||
+      Math.abs(this.cachedLoopsGroundY - result.transmitter.surfacePosition.y) > 0.01
+    ) {
+      const span = Math.max(area.widthM, area.lengthM);
+      const maxReach = Math.max(3.5, Math.min(span * 0.72, result.transmitter.initialHorizontalDistanceM * 1.15));
+      this.cachedLoops = generateDipoleFieldLoops(result.transmitter, maxReach);
+      this.cachedLoopsResult = result;
+      this.cachedLoopsGroundY = result.transmitter.surfacePosition.y;
+    }
+
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(192, 132, 252, 0.62)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 5]);
+    for (const loop of this.cachedLoops) {
+      for (let i = 0; i < loop.length - 1; i++) {
+        this.drawClippedSegment(loop[i], loop[i + 1], project);
+      }
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  private drawScreenArrowhead(
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    color: string,
+    size: number
+  ): void {
+    const angle = Math.atan2(y1 - y0, x1 - x0);
+    const ctx = this.ctx;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x1 - size * Math.cos(angle - 0.5), y1 - size * Math.sin(angle - 0.5));
+    ctx.lineTo(x1 - size * Math.cos(angle + 0.5), y1 - size * Math.sin(angle + 0.5));
+    ctx.closePath();
+    ctx.fill();
   }
 
   private drawGroundGrid(area: SearchAreaBounds, project: (p: Vec3) => ScreenPt): void {

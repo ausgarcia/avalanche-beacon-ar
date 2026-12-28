@@ -1,5 +1,13 @@
-import { getHorizontalBasis, normalize } from './dipole';
-import type { Pose6DoF, ProbeGrade, ProbeResult, SpaceConfig, SpawnedTransmitter, Vec3 } from './types';
+import { getHorizontalBasis, normalize, traceLocalFluxSegment } from './dipole';
+import type {
+  DiscoveredFieldSample,
+  Pose6DoF,
+  ProbeGrade,
+  ProbeResult,
+  SpaceConfig,
+  SpawnedTransmitter,
+  Vec3,
+} from './types';
 
 export interface SearchAreaBounds {
   /** World-space origin where the user started */
@@ -154,6 +162,7 @@ export class SearchSession {
   readonly startedAtMs: number;
 
   private breadcrumbs: Vec3[] = [];
+  private discoveredFieldSamples: DiscoveredFieldSample[] = [];
   private pathLengthM = 0;
   private signalAcquiredSec: number | null = null;
   private lowestReadingM: number | null = null;
@@ -182,16 +191,27 @@ export class SearchSession {
     for (const crumb of this.breadcrumbs) {
       crumb.y = groundY;
     }
+    for (const sample of this.discoveredFieldSamples) {
+      sample.position.y = groundY;
+      for (const pt of sample.segment) {
+        pt.y = groundY;
+      }
+    }
   }
 
-  recordStep(pose: Pose6DoF, displayDistanceM: number | null, nowMs = Date.now()): void {
+  recordStep(
+    pose: Pose6DoF,
+    displayDistanceM: number | null,
+    nowMs = Date.now(),
+    signalStrength = 0
+  ): void {
     const last = this.breadcrumbs[this.breadcrumbs.length - 1];
     const step = Math.hypot(pose.position.x - last.x, pose.position.z - last.z);
     if (step >= 0.25) {
       this.pathLengthM += step;
       this.breadcrumbs.push({
         x: pose.position.x,
-        y: pose.groundY,
+        y: this.area.groundY,
         z: pose.position.z,
       });
     }
@@ -203,7 +223,27 @@ export class SearchSession {
       if (this.lowestReadingM === null || displayDistanceM < this.lowestReadingM) {
         this.lowestReadingM = displayDistanceM;
       }
+
+      // Record local RF flux sample every ~0.85m of movement while receiving signal
+      const lastSample = this.discoveredFieldSamples[this.discoveredFieldSamples.length - 1];
+      const distFromLastSample = lastSample
+        ? Math.hypot(pose.position.x - lastSample.position.x, pose.position.z - lastSample.position.z)
+        : Infinity;
+      if (distFromLastSample >= 0.85) {
+        const groundPt: Vec3 = { x: pose.position.x, y: this.area.groundY, z: pose.position.z };
+        const traced = traceLocalFluxSegment(groundPt, this.transmitter, 0.7, 0.22);
+        this.discoveredFieldSamples.push({
+          position: groundPt,
+          tangent: traced.tangent,
+          strength: Math.max(0.15, Math.min(1, signalStrength)),
+          segment: traced.points,
+        });
+      }
     }
+  }
+
+  getDiscoveredFieldSamples(): readonly DiscoveredFieldSample[] {
+    return this.discoveredFieldSamples;
   }
 
   getBreadcrumbs(): readonly Vec3[] {
@@ -246,6 +286,7 @@ export class SearchSession {
       signalAcquiredSec: this.signalAcquiredSec,
       lowestReadingM: this.lowestReadingM,
       breadcrumbs: [...this.breadcrumbs, probePosition],
+      discoveredFieldSamples: [...this.discoveredFieldSamples],
     };
   }
 }

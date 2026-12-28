@@ -198,3 +198,132 @@ export function evaluateBeaconReading(
     beepIntervalMs,
   };
 }
+
+/**
+ * Compute horizontal unit tangent along the magnetic dipole flux line at a ground point,
+ * oriented toward the transmitter (decreasing distance).
+ */
+export function getHorizontalFluxTangent(
+  groundPos: Vec3,
+  transmitter: SpawnedTransmitter
+): Vec3 {
+  const r = sub(groundPos, transmitter.position);
+  const B = computeDipoleField(r, transmitter.dipoleAxis);
+  const bHat = normalize(B);
+  const towardTx = scale(r, -1);
+  const sign = dot(bHat, towardTx) >= 0 ? 1 : -1;
+  const fx = bHat.x * sign;
+  const fz = bHat.z * sign;
+  const hLen = Math.hypot(fx, fz);
+  if (hLen > 1e-4) {
+    return { x: fx / hLen, y: 0, z: fz / hLen };
+  }
+  const dx = transmitter.surfacePosition.x - groundPos.x;
+  const dz = transmitter.surfacePosition.z - groundPos.z;
+  const dLen = Math.hypot(dx, dz);
+  if (dLen > 1e-4) {
+    return { x: dx / dLen, y: 0, z: dz / dLen };
+  }
+  return { x: 0, y: 0, z: -1 };
+}
+
+/**
+ * Trace a short curved local magnetic flux-line segment passing through `center`
+ * on the ground plane using RK2 midpoint integration.
+ */
+export function traceLocalFluxSegment(
+  center: Vec3,
+  transmitter: SpawnedTransmitter,
+  halfLengthM = 1.4,
+  stepM = 0.25
+): { points: Vec3[]; tangent: Vec3 } {
+  const groundY = center.y;
+  const tangent = getHorizontalFluxTangent(center, transmitter);
+  const steps = Math.max(2, Math.round(halfLengthM / stepM));
+
+  const integrate = (dirSign: 1 | -1): Vec3[] => {
+    const out: Vec3[] = [];
+    let cur: Vec3 = { x: center.x, y: groundY, z: center.z };
+    let prevDir = scale(tangent, dirSign);
+
+    for (let i = 0; i < steps; i++) {
+      const distToSurf = Math.hypot(
+        cur.x - transmitter.surfacePosition.x,
+        cur.z - transmitter.surfacePosition.z
+      );
+      if (dirSign === 1 && distToSurf < 0.25) break;
+
+      const d1 = alignDir(getHorizontalFluxTangent(cur, transmitter), prevDir);
+      const mid: Vec3 = {
+        x: cur.x + d1.x * (stepM * 0.5),
+        y: groundY,
+        z: cur.z + d1.z * (stepM * 0.5),
+      };
+      const d2 = alignDir(getHorizontalFluxTangent(mid, transmitter), d1);
+      cur = {
+        x: cur.x + d2.x * stepM,
+        y: groundY,
+        z: cur.z + d2.z * stepM,
+      };
+      prevDir = d2;
+      out.push(cur);
+    }
+    return out;
+  };
+
+  const back = integrate(-1).reverse();
+  const fwd = integrate(1);
+  return {
+    points: [...back, { x: center.x, y: groundY, z: center.z }, ...fwd],
+    tangent,
+  };
+}
+
+function alignDir(candidate: Vec3, reference: Vec3): Vec3 {
+  return dot(candidate, reference) >= 0 ? candidate : scale(candidate, -1);
+}
+
+/**
+ * Generate analytical magnetic dipole flux loops r(theta) = L * sin^2(theta)
+ * on the ground plane around the buried transmitter for end-of-search visualization.
+ */
+export function generateDipoleFieldLoops(
+  transmitter: SpawnedTransmitter,
+  maxLoopReachM: number,
+  shellFactors: readonly number[] = [0.32, 0.62, 0.96],
+  samplesPerLoop = 44
+): Vec3[][] {
+  const mLen = Math.hypot(transmitter.dipoleAxis.x, transmitter.dipoleAxis.z);
+  const mx = mLen > 1e-4 ? transmitter.dipoleAxis.x / mLen : 1;
+  const mz = mLen > 1e-4 ? transmitter.dipoleAxis.z / mLen : 0;
+  // Perpendicular unit vector on XZ plane
+  const px = -mz;
+  const pz = mx;
+
+  const cx = transmitter.surfacePosition.x;
+  const cy = transmitter.surfacePosition.y;
+  const cz = transmitter.surfacePosition.z;
+
+  const loops: Vec3[][] = [];
+  for (const factor of shellFactors) {
+    const L = Math.max(1.0, maxLoopReachM * factor);
+    for (const side of [-1, 1] as const) {
+      const pts: Vec3[] = [];
+      for (let i = 0; i <= samplesPerLoop; i++) {
+        // theta from 0.08 to PI - 0.08 so loops emanate cleanly from the transmitter poles
+        const theta = 0.08 + (i / samplesPerLoop) * (Math.PI - 0.16);
+        const sinT = Math.sin(theta);
+        const r = L * sinT * sinT;
+        const alongM = r * Math.cos(theta);
+        const alongP = side * r * sinT;
+        pts.push({
+          x: cx + mx * alongM + px * alongP,
+          y: cy,
+          z: cz + mz * alongM + pz * alongP,
+        });
+      }
+      loops.push(pts);
+    }
+  }
+  return loops;
+}

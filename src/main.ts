@@ -2,7 +2,7 @@ import './styles.css';
 import { TrackerController, type TrackerMode } from './ar/bridge';
 import { AROverlayRenderer } from './ar/overlay';
 import { BeaconAudioEngine } from './audio/beeper';
-import { evaluateBeaconReading } from './sim/dipole';
+import { evaluateBeaconReading, traceLocalFluxSegment } from './sim/dipole';
 import { BEACON_MODELS, BEACON_MODEL_LIST, SPACE_PRESETS, SPACE_PRESET_LIST } from './sim/models';
 import { SearchSession, getMaxValidMinSpawnDistance } from './sim/session';
 import type { BeaconModelId, BeaconReading, Pose6DoF, ProbeResult, SpaceConfig, SpacePresetId } from './sim/types';
@@ -20,6 +20,8 @@ interface AppState {
   activeMode: TrackerMode;
   showBoundary: boolean;
   solidBackdrop: boolean;
+  easyMode: boolean;
+  showEndField: boolean;
   resultCollapsed: boolean;
 }
 
@@ -42,6 +44,8 @@ const state: AppState = {
   activeMode: 'simulated',
   showBoundary: true,
   solidBackdrop: false,
+  easyMode: false,
+  showEndField: true,
   resultCollapsed: false,
 };
 
@@ -109,13 +113,26 @@ function handlePoseUpdate(pose: Pose6DoF): void {
   if (session && tracked && state.screen === 'searching') {
     const reading = evaluateBeaconReading(pose, session.transmitter, model, config.signalRangeM);
     latestReading = reading;
-    session.recordStep(pose, reading.displayDistanceM);
+    session.recordStep(pose, reading.displayDistanceM, Date.now(), reading.signalStrength);
     if (reading.displayDistanceM !== null) {
       if (lowestReadingM === null || reading.displayDistanceM < lowestReadingM) {
         lowestReadingM = reading.displayDistanceM;
       }
     }
     audio.update(reading, model);
+  }
+
+  let liveFluxSegment: { points: { x: number; y: number; z: number }[]; tangent: { x: number; y: number; z: number }; center: { x: number; y: number; z: number } } | null = null;
+  if (
+    state.easyMode &&
+    state.screen === 'searching' &&
+    session &&
+    tracked &&
+    latestReading?.hasSignal
+  ) {
+    const center = { x: pose.position.x, y: session.area.groundY, z: pose.position.z };
+    const traced = traceLocalFluxSegment(center, session.transmitter, 1.5, 0.25);
+    liveFluxSegment = { points: traced.points, tangent: traced.tangent, center };
   }
 
   // Always render 3D AR canvas at full frame rate
@@ -126,6 +143,10 @@ function handlePoseUpdate(pose: Pose6DoF): void {
     probeResult,
     isSimulated: state.activeMode === 'simulated',
     showBoundary: state.showBoundary,
+    easyMode: state.easyMode,
+    discoveredFieldSamples: session?.getDiscoveredFieldSamples() ?? [],
+    liveFluxSegment,
+    showEndField: state.showEndField,
   });
 
   // Update DOM HUD at ~15 Hz during active search to keep layout fast
@@ -290,6 +311,17 @@ function renderSetup(): void {
 
       <div class="mode-row">
         <div class="mode-row-text">
+          <strong>Easy Mode (AR RF Field)</strong>
+          Reveal curved 457 kHz flux lines in AR as you move to see why beacons curve toward the target
+        </div>
+        <div class="seg-toggle">
+          <button id="easy-off" class="${!state.easyMode ? 'active' : ''}">Off</button>
+          <button id="easy-on" class="${state.easyMode ? 'active' : ''}">On</button>
+        </div>
+      </div>
+
+      <div class="mode-row">
+        <div class="mode-row-text">
           <strong>Tracking Mode</strong>
           ${nativeOk ? 'Use ARCore camera tracking outdoors or Virtual Walk at a desk' : tracker.getNativeReason() || 'Virtual Walk simulator active'}
         </div>
@@ -354,6 +386,14 @@ function renderSetup(): void {
   bindSlider('sl-min', (v) => (state.customConfig.minSpawnDistanceM = v));
   bindSlider('sl-range', (v) => (state.customConfig.signalRangeM = v));
 
+  document.getElementById('easy-off')?.addEventListener('click', () => {
+    state.easyMode = false;
+    render();
+  });
+  document.getElementById('easy-on')?.addEventListener('click', () => {
+    state.easyMode = true;
+    render();
+  });
   document.getElementById('mode-ar')?.addEventListener('click', () => {
     state.preferredMode = 'arcore';
     render();
@@ -390,6 +430,7 @@ function renderSearching(): void {
           <span id="hud-timer">0:00</span>
         </div>
         <div class="hud-actions">
+          <button class="icon-btn" id="btn-rf">${state.easyMode ? 'RF On' : 'RF Off'}</button>
           <button class="icon-btn" id="btn-mute">${audio.isMuted() ? 'Muted' : 'Sound'}</button>
           <button class="icon-btn" id="btn-bg">${state.solidBackdrop ? 'AR View' : 'Dark UI'}</button>
           <button class="icon-btn" id="btn-abort">Exit</button>
@@ -420,6 +461,10 @@ function renderSearching(): void {
     </div>
   `;
 
+  document.getElementById('btn-rf')?.addEventListener('click', () => {
+    state.easyMode = !state.easyMode;
+    render();
+  });
   document.getElementById('btn-mute')?.addEventListener('click', () => {
     audio.setMuted(!audio.isMuted());
     render();
@@ -477,9 +522,12 @@ function renderResult(): void {
     <div class="result-overlay">
       <div class="result-top-bar">
         <span class="hud-pill">AR Reveal Active</span>
-        <button class="icon-btn" id="btn-toggle-card">
-          ${state.resultCollapsed ? 'Show Summary' : 'Inspect AR'}
-        </button>
+        <div class="hud-actions">
+          <button class="icon-btn" id="btn-end-rf">${state.showEndField ? 'RF Field On' : 'RF Field Off'}</button>
+          <button class="icon-btn" id="btn-toggle-card">
+            ${state.resultCollapsed ? 'Show Summary' : 'Inspect AR'}
+          </button>
+        </div>
       </div>
 
       ${
@@ -536,12 +584,16 @@ function renderResult(): void {
           </div>
 
           <div class="radar-wrap">
-            ${renderDebriefRadarSVG(session.area, r)}
+            ${renderDebriefRadarSVG(session.area, r, state.showEndField)}
             <div class="radar-legend">
               <span><i class="legend-dot" style="background:#f97316"></i>Beacon</span>
-              <span><i class="legend-dot" style="background:#38bdf8"></i>Your Probe</span>
+              <span><i class="legend-dot" style="background:#38bdf8"></i>Probe</span>
               <span><i class="legend-dot" style="background:#60a5fa"></i>Path</span>
+              <span><i class="legend-dot" style="background:#c084fc"></i>RF Flux</span>
             </div>
+            <p class="rf-explain">
+              Violet loops show the 457 kHz dipole field — beacons follow these curved flux lines rather than pointing straight at the burial.
+            </p>
           </div>`
         }
 
@@ -553,6 +605,10 @@ function renderResult(): void {
     </div>
   `;
 
+  document.getElementById('btn-end-rf')?.addEventListener('click', () => {
+    state.showEndField = !state.showEndField;
+    render();
+  });
   document.getElementById('btn-toggle-card')?.addEventListener('click', () => {
     state.resultCollapsed = !state.resultCollapsed;
     render();
