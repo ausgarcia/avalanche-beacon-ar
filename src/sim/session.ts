@@ -157,6 +157,20 @@ export class SearchSession {
     });
   }
 
+  updateGroundY(groundY: number): void {
+    if (Math.abs(groundY - this.area.groundY) < 0.02) return;
+    this.area.groundY = groundY;
+    this.area.origin.y = groundY;
+    for (const corner of this.area.corners) {
+      corner.y = groundY;
+    }
+    this.transmitter.surfacePosition.y = groundY;
+    this.transmitter.position.y = groundY - this.transmitter.burialDepthM;
+    for (const crumb of this.breadcrumbs) {
+      crumb.y = groundY;
+    }
+  }
+
   recordStep(pose: Pose6DoF, displayDistanceM: number | null, nowMs = Date.now()): void {
     const last = this.breadcrumbs[this.breadcrumbs.length - 1];
     const step = Math.hypot(pose.position.x - last.x, pose.position.z - last.z);

@@ -99,6 +99,13 @@ function handlePoseUpdate(pose: Pose6DoF): void {
     session = new SearchSession(pose, config);
   }
 
+  if (session && tracked) {
+    session.updateGroundY(pose.groundY);
+    if (probeResult) {
+      probeResult.probePosition.y = session.area.groundY;
+    }
+  }
+
   if (session && tracked && state.screen === 'searching') {
     const reading = evaluateBeaconReading(pose, session.transmitter, model, config.signalRangeM);
     latestReading = reading;
