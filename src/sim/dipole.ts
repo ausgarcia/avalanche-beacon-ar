@@ -180,11 +180,16 @@ export function evaluateBeaconReading(
 
   const isFineSearch = displayDistanceM <= model.fineSearchThresholdM;
 
-  const signalStrength = Math.max(0, Math.min(1, 1 - rawDisplayDist / signalRangeM));
+  const baseStrength = Math.max(0, Math.min(1, 1 - rawDisplayDist / signalRangeM));
+  // Single-antenna analog beacons couple inductively along the receiver's forward axis (|cos(bearing)|),
+  // producing a clear loudness/LED peak when swept onto the flux line and a null perpendicular to it.
+  const signalStrength = model.isAnalog
+    ? baseStrength * (0.12 + 0.88 * Math.abs(Math.cos(fluxBearingRad)))
+    : baseStrength;
 
-  // Beep cadence: ~1000ms at max range down to ~140ms right over the target
+  // Classic analog demodulates the raw ~1 Hz transmitter pulse; digital beacons accelerate cadence near burial.
   const t = Math.max(0, Math.min(1, displayDistanceM / Math.max(signalRangeM, 1)));
-  const beepIntervalMs = Math.round(140 + Math.pow(t, 0.65) * 860);
+  const beepIntervalMs = model.isAnalog ? 1000 : Math.round(140 + Math.pow(t, 0.65) * 860);
 
   return {
     hasSignal: true,

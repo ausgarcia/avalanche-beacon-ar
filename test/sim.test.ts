@@ -246,4 +246,19 @@ describe('session spawning and probing', () => {
       expect(html).toContain('beacon-housing');
     }
   });
+
+  it('gives Classic Analog F1 a directional sweep peak and steady 1 Hz pulse cadence', () => {
+    const tx = {
+      position: { x: 0, y: -0.8, z: -5 },
+      surfacePosition: { x: 0, y: 0, z: -5 },
+      dipoleAxis: { x: 0, y: 0, z: 1 },
+      burialDepthM: 0.8,
+      initialHorizontalDistanceM: 5,
+    };
+    const aligned = evaluateBeaconReading(makePose(0, 1.2, 0, 0, 0), tx, BEACON_MODELS.analog_f1, 15);
+    const perp = evaluateBeaconReading(makePose(0, 1.2, 0, Math.PI / 2, 0), tx, BEACON_MODELS.analog_f1, 15);
+    expect(aligned.signalStrength).toBeGreaterThan(perp.signalStrength * 2);
+    expect(aligned.beepIntervalMs).toBe(1000);
+    expect(perp.beepIntervalMs).toBe(1000);
+  });
 });
