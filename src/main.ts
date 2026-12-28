@@ -4,7 +4,7 @@ import { AROverlayRenderer } from './ar/overlay';
 import { BeaconAudioEngine } from './audio/beeper';
 import { evaluateBeaconReading } from './sim/dipole';
 import { BEACON_MODELS, BEACON_MODEL_LIST, SPACE_PRESETS, SPACE_PRESET_LIST } from './sim/models';
-import { SearchSession } from './sim/session';
+import { SearchSession, getMaxValidMinSpawnDistance } from './sim/session';
 import type { BeaconModelId, BeaconReading, Pose6DoF, ProbeResult, SpaceConfig, SpacePresetId } from './sim/types';
 import { renderBeaconFace } from './ui/beacons';
 import { renderDebriefRadarSVG } from './ui/radar';
@@ -243,8 +243,8 @@ function renderSetup(): void {
         ).join('')}
         <button class="choice-card ${state.selectedPreset === 'custom' ? 'selected' : ''}" data-preset="custom">
           <div class="choice-top">
-            <span class="choice-title">Custom Space (${cfg.widthM} × ${cfg.lengthM} m)</span>
-            <span class="choice-meta">Min ${cfg.minSpawnDistanceM}m • Range ${cfg.signalRangeM}m</span>
+            <span class="choice-title" id="custom-card-title">Custom Space (${cfg.widthM} × ${cfg.lengthM} m)</span>
+            <span class="choice-meta" id="custom-card-meta">Min ${cfg.minSpawnDistanceM}m • Range ${cfg.signalRangeM}m</span>
           </div>
           <div class="choice-sub">Dial in exact park/yard dimensions and signal acquisition range</div>
         </button>
@@ -255,19 +255,19 @@ function renderSetup(): void {
           ? `
         <div class="custom-panel">
           <div class="slider-row">
-            <div class="slider-head"><span>Width</span><strong>${cfg.widthM} m</strong></div>
+            <div class="slider-head"><span>Width</span><strong id="val-width">${cfg.widthM} m</strong></div>
             <input type="range" id="sl-width" min="3" max="60" step="1" value="${cfg.widthM}" />
           </div>
           <div class="slider-row">
-            <div class="slider-head"><span>Length (forward)</span><strong>${cfg.lengthM} m</strong></div>
+            <div class="slider-head"><span>Length (forward)</span><strong id="val-length">${cfg.lengthM} m</strong></div>
             <input type="range" id="sl-length" min="3" max="60" step="1" value="${cfg.lengthM}" />
           </div>
           <div class="slider-row">
-            <div class="slider-head"><span>Min Spawn Distance</span><strong>${cfg.minSpawnDistanceM} m</strong></div>
-            <input type="range" id="sl-min" min="1.5" max="${Math.max(2, Math.round(Math.hypot(cfg.widthM / 2, cfg.lengthM) * 0.85))}" step="0.5" value="${cfg.minSpawnDistanceM}" />
+            <div class="slider-head"><span>Min Spawn Distance</span><strong id="val-min">${cfg.minSpawnDistanceM} m</strong></div>
+            <input type="range" id="sl-min" min="1.5" max="${getMaxValidMinSpawnDistance(cfg.widthM, cfg.lengthM)}" step="0.5" value="${Math.min(cfg.minSpawnDistanceM, getMaxValidMinSpawnDistance(cfg.widthM, cfg.lengthM))}" />
           </div>
           <div class="slider-row">
-            <div class="slider-head"><span>Signal Acquisition Range</span><strong>${cfg.signalRangeM} m</strong></div>
+            <div class="slider-head"><span>Signal Acquisition Range</span><strong id="val-range">${cfg.signalRangeM} m</strong></div>
             <input type="range" id="sl-range" min="4" max="70" step="1" value="${cfg.signalRangeM}" />
           </div>
         </div>`
@@ -319,11 +319,34 @@ function renderSetup(): void {
     });
   });
 
+  const syncCustomDom = () => {
+    const c = state.customConfig;
+    const maxMin = getMaxValidMinSpawnDistance(c.widthM, c.lengthM);
+    if (c.minSpawnDistanceM > maxMin) {
+      c.minSpawnDistanceM = maxMin;
+    }
+    const minSlider = document.getElementById('sl-min') as HTMLInputElement | null;
+    if (minSlider) {
+      minSlider.max = String(maxMin);
+      minSlider.value = String(c.minSpawnDistanceM);
+    }
+    const setText = (id: string, text: string) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    };
+    setText('val-width', `${c.widthM} m`);
+    setText('val-length', `${c.lengthM} m`);
+    setText('val-min', `${c.minSpawnDistanceM} m`);
+    setText('val-range', `${c.signalRangeM} m`);
+    setText('custom-card-title', `Custom Space (${c.widthM} × ${c.lengthM} m)`);
+    setText('custom-card-meta', `Min ${c.minSpawnDistanceM}m • Range ${c.signalRangeM}m`);
+  };
+
   const bindSlider = (id: string, onChange: (v: number) => void) => {
     const el = document.getElementById(id) as HTMLInputElement | null;
     el?.addEventListener('input', () => {
       onChange(parseFloat(el.value));
-      render();
+      syncCustomDom();
     });
   };
   bindSlider('sl-width', (v) => (state.customConfig.widthM = v));
