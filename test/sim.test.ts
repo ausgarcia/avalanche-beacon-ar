@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { computeDipoleField, evaluateBeaconReading, getHorizontalBasis } from '../src/sim/dipole';
 import { BEACON_MODELS, SPACE_PRESETS } from '../src/sim/models';
-import { SearchSession, createSearchArea, gradeProbeError, spawnTransmitter } from '../src/sim/session';
+import {
+  SearchSession,
+  createSearchArea,
+  getMaxValidMinSpawnDistance,
+  gradeProbeError,
+  spawnTransmitter,
+} from '../src/sim/session';
 import type { Pose6DoF } from '../src/sim/types';
 
 function makePose(x: number, y: number, z: number, yawRad = 0, groundY = 0): Pose6DoF {
@@ -99,6 +105,27 @@ describe('session spawning and probing', () => {
         expect(tx.surfacePosition.z).toBeLessThanOrEqual(0.01);
         expect(tx.surfacePosition.z).toBeGreaterThanOrEqual(-preset.lengthM - 1e-6);
       }
+    }
+  });
+
+  it('honors max valid minSpawnDistance in a compact 3x3m custom space', () => {
+    const startPose = makePose(0, 1.2, 0, 0, 0);
+    const maxMin = getMaxValidMinSpawnDistance(3, 3);
+    const custom = {
+      presetId: 'custom' as const,
+      label: 'Custom',
+      fidelity: 'Custom',
+      widthM: 3,
+      lengthM: 3,
+      minSpawnDistanceM: maxMin,
+      signalRangeM: 10,
+      burialDepthMinM: 0.4,
+      burialDepthMaxM: 0.8,
+    };
+    const area = createSearchArea(startPose, custom);
+    for (let i = 0; i < 40; i++) {
+      const tx = spawnTransmitter(area, custom);
+      expect(tx.initialHorizontalDistanceM).toBeGreaterThanOrEqual(maxMin - 1e-6);
     }
   });
 

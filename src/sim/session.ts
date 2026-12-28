@@ -53,6 +53,18 @@ export function createSearchArea(startPose: Pose6DoF, config: SpaceConfig): Sear
 }
 
 /**
+ * Returns the largest 0.5m-step minimum spawn distance that fits reliably inside
+ * the usable interior of a widthM x lengthM open space.
+ */
+export function getMaxValidMinSpawnDistance(widthM: number, lengthM: number): number {
+  const edgeMargin = Math.min(0.4, widthM * 0.08, lengthM * 0.08);
+  const usableHalfW = Math.max(0.25, widthM / 2 - edgeMargin);
+  const usableLen = Math.max(0.5, lengthM - edgeMargin);
+  const maxPossibleDist = Math.hypot(usableHalfW, usableLen);
+  return Math.max(0.5, Math.floor(maxPossibleDist * 0.92 * 2) / 2);
+}
+
+/**
  * Randomly spawn a buried beacon inside the open space at >= minSpawnDistanceM
  * from the user's starting position.
  */
@@ -67,7 +79,7 @@ export function spawnTransmitter(
 
   // Max possible horizontal distance inside usable rectangle from (0, 0)
   const maxPossibleDist = Math.hypot(usableHalfW, usableLen);
-  const effectiveMinDist = Math.min(config.minSpawnDistanceM, maxPossibleDist * 0.92);
+  const effectiveMinDist = Math.min(config.minSpawnDistanceM, maxPossibleDist);
 
   let chosenR = 0;
   let chosenF = usableLen;
@@ -86,10 +98,11 @@ export function spawnTransmitter(
   }
 
   if (!found) {
-    // Deterministic fallback on the far arc inside the box
+    // Deterministic fallback along the far edge guaranteeing distance >= effectiveMinDist
     const side = rng() < 0.5 ? -1 : 1;
-    chosenR = side * usableHalfW * (0.4 + 0.6 * rng());
-    chosenF = Math.min(usableLen, Math.max(effectiveMinDist, usableLen * 0.85));
+    chosenF = usableLen;
+    const requiredR = Math.sqrt(Math.max(0, effectiveMinDist * effectiveMinDist - chosenF * chosenF));
+    chosenR = side * Math.min(usableHalfW, requiredR + (usableHalfW - requiredR) * rng());
   }
 
   const burialDepthM =
