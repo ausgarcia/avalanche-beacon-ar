@@ -81,20 +81,28 @@ export class AROverlayRenderer {
     discoveredFieldSamples?: readonly DiscoveredFieldSample[];
     liveFluxSegment?: { points: Vec3[]; tangent: Vec3; center: Vec3 } | null;
     showEndField?: boolean;
+    lightTheme?: boolean;
   }): void {
     this.resize();
     const w = this.canvas.clientWidth || window.innerWidth;
     const h = this.canvas.clientHeight || window.innerHeight;
     const ctx = this.ctx;
+    const light = Boolean(opts.lightTheme);
 
     ctx.clearRect(0, 0, w, h);
 
-    // In simulated mode, draw a subtle alpine dark grid backdrop so the 3D space feels tangible
+    // In simulated mode, draw a subtle alpine backdrop (snow-bright in light mode, dark slate in dark mode)
     if (opts.isSimulated) {
       const grad = ctx.createLinearGradient(0, 0, 0, h);
-      grad.addColorStop(0, '#070c14');
-      grad.addColorStop(0.42, '#0e1726');
-      grad.addColorStop(1, '#111c2b');
+      if (light) {
+        grad.addColorStop(0, '#cfe2f5');
+        grad.addColorStop(0.42, '#e6eff8');
+        grad.addColorStop(1, '#f4f7fb');
+      } else {
+        grad.addColorStop(0, '#070c14');
+        grad.addColorStop(0.42, '#0e1726');
+        grad.addColorStop(1, '#111c2b');
+      }
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, w, h);
     }
@@ -108,7 +116,7 @@ export class AROverlayRenderer {
 
     // Draw subtle ground grid in simulated mode
     if (opts.isSimulated) {
-      this.drawGroundGrid(opts.area, project);
+      this.drawGroundGrid(opts.area, project, light);
     }
 
     // Draw open-space search boundary polygon
@@ -122,13 +130,13 @@ export class AROverlayRenderer {
         this.drawDiscoveredFieldSamples(opts.discoveredFieldSamples, project);
       }
       if (opts.liveFluxSegment) {
-        this.drawLiveFluxRibbon(opts.liveFluxSegment, project);
+        this.drawLiveFluxRibbon(opts.liveFluxSegment, project, light);
       }
     }
 
     // End-of-search full magnetic dipole field loops in AR
     if (opts.probeResult && opts.showEndField !== false) {
-      this.drawFullDipoleField(opts.probeResult, opts.area, project);
+      this.drawFullDipoleField(opts.probeResult, opts.area, project, light);
     }
 
     // Draw breadcrumbs after probing (or subtle trail in sim)
@@ -173,20 +181,21 @@ export class AROverlayRenderer {
 
   private drawLiveFluxRibbon(
     seg: { points: Vec3[]; tangent: Vec3; center: Vec3 },
-    project: (p: Vec3) => ScreenPt
+    project: (p: Vec3) => ScreenPt,
+    light = false
   ): void {
     const ctx = this.ctx;
     ctx.save();
     ctx.lineCap = 'round';
-    // Soft violet outer glow so the curved flux line stands out on camera or dark sim ground
-    ctx.strokeStyle = 'rgba(168, 85, 247, 0.38)';
+    // Soft violet outer glow so the curved flux line stands out on camera or snow/dark ground
+    ctx.strokeStyle = light ? 'rgba(255, 255, 255, 0.78)' : 'rgba(168, 85, 247, 0.38)';
     ctx.lineWidth = 8;
     for (let i = 0; i < seg.points.length - 1; i++) {
       this.drawClippedSegment(seg.points[i], seg.points[i + 1], project);
     }
 
-    ctx.strokeStyle = 'rgba(233, 213, 255, 0.95)';
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = light ? '#6b21a8' : 'rgba(233, 213, 255, 0.95)';
+    ctx.lineWidth = 3.5;
     for (let i = 0; i < seg.points.length - 1; i++) {
       this.drawClippedSegment(seg.points[i], seg.points[i + 1], project);
     }
@@ -196,7 +205,7 @@ export class AROverlayRenderer {
       const sp0 = project(seg.points[i - 1]);
       const sp1 = project(seg.points[i]);
       if (sp0.visible && sp1.visible) {
-        this.drawScreenArrowhead(sp0.x, sp0.y, sp1.x, sp1.y, '#f3e8ff', 9);
+        this.drawScreenArrowhead(sp0.x, sp0.y, sp1.x, sp1.y, light ? '#581c87' : '#f3e8ff', 10);
       }
     }
     ctx.restore();
@@ -205,7 +214,8 @@ export class AROverlayRenderer {
   private drawFullDipoleField(
     result: ProbeResult,
     area: SearchAreaBounds,
-    project: (p: Vec3) => ScreenPt
+    project: (p: Vec3) => ScreenPt,
+    light = false
   ): void {
     if (
       this.cachedLoopsResult !== result ||
@@ -220,8 +230,8 @@ export class AROverlayRenderer {
 
     const ctx = this.ctx;
     ctx.save();
-    ctx.strokeStyle = 'rgba(192, 132, 252, 0.62)';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = light ? 'rgba(107, 33, 168, 0.78)' : 'rgba(192, 132, 252, 0.62)';
+    ctx.lineWidth = light ? 2.5 : 2;
     ctx.setLineDash([6, 5]);
     for (const loop of this.cachedLoops) {
       for (let i = 0; i < loop.length - 1; i++) {
@@ -251,10 +261,14 @@ export class AROverlayRenderer {
     ctx.fill();
   }
 
-  private drawGroundGrid(area: SearchAreaBounds, project: (p: Vec3) => ScreenPt): void {
+  private drawGroundGrid(
+    area: SearchAreaBounds,
+    project: (p: Vec3) => ScreenPt,
+    light = false
+  ): void {
     const ctx = this.ctx;
     ctx.save();
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+    ctx.strokeStyle = light ? 'rgba(15, 23, 42, 0.14)' : 'rgba(148, 163, 184, 0.14)';
     ctx.lineWidth = 1;
 
     const step = area.widthM > 20 ? 5 : area.widthM > 8 ? 2 : 1;

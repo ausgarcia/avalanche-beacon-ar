@@ -37,6 +37,7 @@ interface AppState {
   solidBackdrop: boolean;
   easyMode: boolean;
   showEndField: boolean;
+  theme: 'dark' | 'light';
   resultCollapsed: boolean;
 }
 
@@ -62,6 +63,7 @@ const state: AppState = {
   solidBackdrop: false,
   easyMode: false,
   showEndField: true,
+  theme: 'dark',
   resultCollapsed: false,
 };
 
@@ -164,6 +166,7 @@ function handlePoseUpdate(pose: Pose6DoF): void {
     discoveredFieldSamples: session?.getDiscoveredFieldSamples() ?? [],
     liveFluxSegment,
     showEndField: state.showEndField,
+    lightTheme: state.theme === 'light',
   });
 
   // Update DOM HUD at ~15 Hz during active search to keep layout fast
@@ -341,6 +344,17 @@ function renderSetup(): void {
 
       <div class="mode-row">
         <div class="mode-row-text">
+          <strong>Display Theme (Outdoor Sun)</strong>
+          High-contrast Light UI is easier to read on bright snow and sunny days
+        </div>
+        <div class="seg-toggle">
+          <button id="theme-dark" class="${state.theme === 'dark' ? 'active' : ''}">Dark</button>
+          <button id="theme-light" class="${state.theme === 'light' ? 'active' : ''}">Light</button>
+        </div>
+      </div>
+
+      <div class="mode-row">
+        <div class="mode-row-text">
           <strong>Easy Mode (AR RF Field)</strong>
           Reveal curved 457 kHz flux lines in AR as you move to see why beacons curve toward the target
         </div>
@@ -440,6 +454,17 @@ function renderSetup(): void {
   bindSlider('sl-length', (v) => (state.customConfig.lengthM = v));
   bindSlider('sl-min', (v) => (state.customConfig.minSpawnDistanceM = v));
   bindSlider('sl-range', (v) => (state.customConfig.signalRangeM = v));
+
+  document.getElementById('theme-dark')?.addEventListener('click', () => {
+    state.theme = 'dark';
+    document.documentElement.dataset.theme = 'dark';
+    render();
+  });
+  document.getElementById('theme-light')?.addEventListener('click', () => {
+    state.theme = 'light';
+    document.documentElement.dataset.theme = 'light';
+    render();
+  });
 
   document.getElementById('easy-off')?.addEventListener('click', () => {
     state.easyMode = false;
@@ -639,7 +664,7 @@ function renderResult(): void {
           </div>
 
           <div class="radar-wrap">
-            ${renderDebriefRadarSVG(session.area, r, state.showEndField)}
+            ${renderDebriefRadarSVG(session.area, r, state.showEndField, state.theme === 'light')}
             <div class="radar-legend">
               <span><i class="legend-dot" style="background:#f97316"></i>Beacon</span>
               <span><i class="legend-dot" style="background:#38bdf8"></i>Probe</span>
