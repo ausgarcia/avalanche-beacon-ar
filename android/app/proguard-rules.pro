@@ -1,0 +1,3 @@
+-keep class com.ausgarcia.beaconar.ARTrackerPlugin { *; }
+-keep class com.google.ar.core.** { *; }
+-dontwarn com.google.ar.core.**
