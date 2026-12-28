@@ -377,10 +377,11 @@ function renderSearching(): void {
           state.activeMode === 'simulated'
             ? `
           <div class="sim-pad" aria-label="Virtual walk controls">
-            <button class="sim-btn" id="sim-left">↺ Turn L</button>
+            <button class="sim-btn" id="sim-left">↺ L</button>
             <button class="sim-btn" id="sim-fwd">▲ Walk</button>
             <button class="sim-btn" id="sim-back">▼ Back</button>
-            <button class="sim-btn" id="sim-right">Turn R ↻</button>
+            <button class="sim-btn" id="sim-right">R ↻</button>
+            <button class="sim-btn ${tracker.isSimLowHeight() ? 'active' : ''}" id="sim-low">${tracker.isSimLowHeight() ? 'Stand' : 'Low'}</button>
           </div>`
             : ''
         }
@@ -408,6 +409,10 @@ function renderSearching(): void {
   bindHoldButton('sim-back', -1, 0, 0);
   bindHoldButton('sim-left', 0, 0, 1);
   bindHoldButton('sim-right', 0, 0, -1);
+  document.getElementById('sim-low')?.addEventListener('click', () => {
+    tracker.toggleSimLowHeight();
+    render();
+  });
 }
 
 function bindHoldButton(id: string, fwd: number, right: number, turn: number): void {
@@ -532,6 +537,11 @@ window.addEventListener('keydown', (e) => {
   if (state.screen === 'searching' && e.code === 'Space') {
     e.preventDefault();
     triggerProbe();
+    return;
+  }
+  if (state.screen === 'searching' && state.activeMode === 'simulated' && e.code === 'KeyC') {
+    tracker.toggleSimLowHeight();
+    render();
     return;
   }
   keysDown.add(e.code);

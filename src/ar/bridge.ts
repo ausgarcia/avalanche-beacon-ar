@@ -36,6 +36,7 @@ export class TrackerController {
   // Simulated walker state (right-handed Y-up: +X right, -Z forward)
   private simX = 0;
   private simY = 1.25;
+  private simLowHeight = false;
   private simZ = 0;
   private simYaw = 0; // radians, 0 = looking along -Z, positive = turning left (CCW around +Y)
   private simPitch = -0.28; // slight downward tilt to view ground in AR canvas
@@ -138,9 +139,21 @@ export class TrackerController {
   resetSimulatedPose(): void {
     this.simX = 0;
     this.simY = 1.25;
+    this.simLowHeight = false;
     this.simZ = 0;
     this.simYaw = 0;
     this.simPitch = -0.28;
+  }
+
+  toggleSimLowHeight(): boolean {
+    this.simLowHeight = !this.simLowHeight;
+    this.simY = this.simLowHeight ? 0.15 : 1.25;
+    this.simPitch = this.simLowHeight ? -0.1 : -0.28;
+    return this.simLowHeight;
+  }
+
+  isSimLowHeight(): boolean {
+    return this.simLowHeight;
   }
 
   setSimInput(forward: number, right: number, turnRate: number): void {

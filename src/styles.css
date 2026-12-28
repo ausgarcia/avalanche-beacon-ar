@@ -860,13 +860,19 @@ body.ar-camera-live {
 
 .sim-pad {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 6px;
   background: rgba(9, 15, 28, 0.78);
   border: 1px solid rgba(148, 163, 184, 0.22);
   backdrop-filter: blur(8px);
   border-radius: 12px;
   padding: 6px;
+}
+
+.sim-btn.active {
+  background: var(--accent-2);
+  color: #061320;
+  border-color: var(--accent-2);
 }
 
 .sim-btn {
