@@ -282,8 +282,24 @@ function alignDir(candidate: Vec3, reference: Vec3): Vec3 {
 }
 
 /**
- * Generate analytical magnetic dipole flux loops r(theta) = L * sin^2(theta)
- * on the ground plane around the buried transmitter for end-of-search visualization.
+ * Unit horizontal magnetic dipole field direction (+B projected onto XZ) at a ground point,
+ * or null if the horizontal component vanishes.
+ */
+function getRawHorizontalFieldDir(
+  groundPos: Vec3,
+  transmitter: SpawnedTransmitter
+): Vec3 | null {
+  const r = sub(groundPos, transmitter.position);
+  const B = computeDipoleField(r, transmitter.dipoleAxis);
+  const hLen = Math.hypot(B.x, B.z);
+  if (hLen <= 1e-6) return null;
+  return { x: B.x / hLen, y: 0, z: B.z / hLen };
+}
+
+/**
+ * Trace ground-plane magnetic dipole flux loops by integrating the actual buried,
+ * tilted 3D dipole field projected onto the ground plane so the end-of-search reveal
+ * matches Easy Mode's live local flux segments.
  */
 export function generateDipoleFieldLoops(
   transmitter: SpawnedTransmitter,
@@ -301,26 +317,62 @@ export function generateDipoleFieldLoops(
   const cx = transmitter.surfacePosition.x;
   const cy = transmitter.surfacePosition.y;
   const cz = transmitter.surfacePosition.z;
+  const maxStepsPerHalf = Math.max(12, Math.ceil(samplesPerLoop * 0.75));
+  const maxRadius = Math.max(2.5, maxLoopReachM * 1.45);
+
+  const traceHalf = (seed: Vec3, dirSign: 1 | -1, stepM: number): Vec3[] => {
+    const out: Vec3[] = [];
+    let cur: Vec3 = { ...seed };
+    const startDir = getRawHorizontalFieldDir(cur, transmitter);
+    if (!startDir) return out;
+    let prevDir = scale(startDir, dirSign);
+
+    for (let i = 0; i < maxStepsPerHalf; i++) {
+      const raw1 = getRawHorizontalFieldDir(cur, transmitter);
+      if (!raw1) break;
+      const d1 = scale(raw1, dirSign);
+      if (dot(d1, prevDir) < -0.5) break;
+
+      const mid: Vec3 = {
+        x: cur.x + d1.x * (stepM * 0.5),
+        y: cy,
+        z: cur.z + d1.z * (stepM * 0.5),
+      };
+      const raw2 = getRawHorizontalFieldDir(mid, transmitter);
+      if (!raw2) break;
+      const d2 = scale(raw2, dirSign);
+      if (dot(d2, d1) < -0.5) break;
+
+      const next: Vec3 = {
+        x: cur.x + d2.x * stepM,
+        y: cy,
+        z: cur.z + d2.z * stepM,
+      };
+      const distToSurf = Math.hypot(next.x - cx, next.z - cz);
+      if (distToSurf > maxRadius) break;
+
+      out.push(next);
+      cur = next;
+      prevDir = d2;
+
+      if (distToSurf < 0.22) break;
+    }
+    return out;
+  };
 
   const loops: Vec3[][] = [];
   for (const factor of shellFactors) {
     const L = Math.max(1.0, maxLoopReachM * factor);
+    const stepM = Math.max(0.14, (L * 3.0) / samplesPerLoop);
     for (const side of [-1, 1] as const) {
-      const pts: Vec3[] = [];
-      for (let i = 0; i <= samplesPerLoop; i++) {
-        // theta from 0.08 to PI - 0.08 so loops emanate cleanly from the transmitter poles
-        const theta = 0.08 + (i / samplesPerLoop) * (Math.PI - 0.16);
-        const sinT = Math.sin(theta);
-        const r = L * sinT * sinT;
-        const alongM = r * Math.cos(theta);
-        const alongP = side * r * sinT;
-        pts.push({
-          x: cx + mx * alongM + px * alongP,
-          y: cy,
-          z: cz + mz * alongM + pz * alongP,
-        });
-      }
-      loops.push(pts);
+      const seed: Vec3 = {
+        x: cx + px * side * L,
+        y: cy,
+        z: cz + pz * side * L,
+      };
+      const back = traceHalf(seed, -1, stepM).reverse();
+      const fwd = traceHalf(seed, 1, stepM);
+      loops.push([...back, seed, ...fwd]);
     }
   }
   return loops;

@@ -140,6 +140,21 @@ describe('dipole physics', () => {
         expect(tan.x * dx + tan.z * dz).toBeGreaterThanOrEqual(-1e-6);
       }
     }
+
+    // Debrief field loops must follow the same buried, tilted dipole field as Easy Mode
+    const loops = generateDipoleFieldLoops(tx, 6);
+    expect(loops.length).toBe(6);
+    for (const loop of loops) {
+      expect(loop.length).toBeGreaterThan(10);
+      const midIdx = Math.floor(loop.length / 2);
+      const p0 = loop[midIdx - 1];
+      const p1 = loop[midIdx + 1];
+      const chordLen = Math.hypot(p1.x - p0.x, p1.z - p0.z);
+      const cx = (p1.x - p0.x) / chordLen;
+      const cz = (p1.z - p0.z) / chordLen;
+      const tan = getHorizontalFluxTangent(loop[midIdx], tx);
+      expect(Math.abs(cx * tan.x + cz * tan.z)).toBeGreaterThan(0.98);
+    }
   });
 });
 
