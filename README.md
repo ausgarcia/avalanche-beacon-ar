@@ -1,70 +1,86 @@
-<p align="center">
-  <img src="public/favicon.svg" alt="BeaconAR App Icon" width="96" height="96" />
-</p>
-
-<h1 align="center">BeaconAR</h1>
+# BeaconAR (`avalanche-beacon-ar`)
 
 <p align="center">
-  Augmented-reality solo avalanche beacon search trainer for Android (ARCore 6DoF) with a browser Virtual Walk simulator.
+  <img src="docs/store/feature-graphic.png" alt="BeaconAR — Solo AR avalanche beacon search trainer" width="100%" />
 </p>
 
----
+Solo augmented-reality avalanche beacon search trainer for Android (ARCore 6DoF) with a browser-based Virtual Walk simulator and 457 kHz magnetic dipole physics.
 
-Practice avalanche transceiver searching anywhere — a park, backyard, or over a lunch break — without carrying a physical beacon or needing a partner to bury one. Select your open-space size, pick a real-world beacon interface, follow curved 457 kHz magnetic dipole flux lines in AR, and drop a probe pin to measure your exact accuracy.
+[![Prerelease](https://img.shields.io/github/v/release/ausgarcia/avalanche-beacon-ar?include_prereleases&label=prerelease)](https://github.com/ausgarcia/avalanche-beacon-ar/releases)
 
-## Releases & Features
+[Releases & Android APK](https://github.com/ausgarcia/avalanche-beacon-ar/releases)
 
-> **No stable release yet.** The latest Android APK is available on the prerelease channel: **[v0.1.0-alpha.1](https://github.com/ausgarcia/avalanche-beacon-ar/releases/tag/v0.1.0-alpha.1)**.
-
-### Features in Prerelease (`v0.1.0-alpha.1`)
-
-- **Android ARCore 6DoF + Web Virtual Walk**: Native Capacitor ARCore plugin tracks your real-world position, heading, and floor height with optional live **Camera Pass-Through** (`On / Off` on Setup and `Cam On / Cam Off` in the search HUD), plus a browser/desktop Virtual Walk fallback (`WASD` / touch pad + Low/Stand snow-surface height toggle).
-- **Configurable Open Space & Search Fidelity**:
-  - **Small Space (5 × 5 m)** — Fine search & bracketing (min spawn 2.2 m)
-  - **Medium Space (15 × 15 m)** — Coarse flux-line → fine search (min spawn 6 m)
-  - **Large Field (40 × 40 m)** — Signal strip → coarse → fine search (min spawn 16 m)
-  - **Custom Space** — Adjustable width, length, minimum spawn distance, and signal range
-- **9 Beacon Models Across 6 Brands (Brand → Model Selector)**:
-  - **Mammut**: Barryvox, Barryvox S2 (MIP LCD, 360° compass ring, burial list, acoustic on-line pitch cue)
-  - **BCA**: Tracker 4 (classic LED distance + 5-LED direction arc)
-  - **Black Diamond / Pieps**: Recon X, Pieps Pro IPS / Guide BT (inverted dark OLED-style display, IPS scan badge)
-  - **Ortovox**: Diract Voice (voice cues + 360° arrow), Ortovox 3+ (warm amber LCD + 8-sector circular dial)
-  - **Arva**: Neo BT Pro (wide cyan LCD, 5-arrow fan, 8-segment signal bar)
-  - **Classic Analog**: Classic Analog F1 (no arrow or digital distance — steady 1 Hz pulse, 3D single-antenna sweep loudness, 5-LED strength bar, attenuator stages)
-- **3D 457 kHz Magnetic Dipole Physics**: Models `B(r) = (3(m · r̂)r̂ - m) / r³` with random buried orientation, burial depth, flux-line bearing, U-turn detection, and model-specific fine-search thresholds.
-- **Easy Mode (AR RF Field) & End-of-Search Reveal**: Progressively draws curved 457 kHz RF flux ribbons and arrowheads in AR as you walk, then reveals the full 3D dipole field loops and top-down debrief radar after probing so beginners can see why beacons curve toward the burial.
-- **High-Contrast Outdoor Light UI**: Designed for legibility on bright snow and sunny days.
-- **Probe Grading**: Tap **Start Probing (Guess Here)** to drop a probe pin and receive exact horizontal error (`Probe Strike ≤ 0.5 m`, `Spiral Hit ≤ 1.0 m`, or `Missed > 1.0 m`) with walking path, burial depth, time, and lowest reading.
-
-## Screenshots
-
-### Mobile (390 × 844)
-
-| Setup (Brand → Model & Options) | Live Easy Mode AR Search | Probe Debrief Radar | 3D AR Dipole Reveal |
-| :---: | :---: | :---: | :---: |
-| <img src="docs/screenshots/mobile-setup.png" alt="Mobile Setup" width="200" /> | <img src="docs/screenshots/mobile-search-easy-mode.png" alt="Live AR Search with Easy Mode RF Field" width="200" /> | <img src="docs/screenshots/mobile-debrief-radar.png" alt="Probe Debrief Radar" width="200" /> | <img src="docs/screenshots/mobile-3d-reveal.png" alt="3D AR Dipole Field Reveal" width="200" /> |
-
-### Desktop Web Simulator (1280 × 800)
+## Google Play Store Showcase
 
 <p align="center">
-  <img src="docs/screenshots/desktop-setup.png" alt="Desktop Setup Screen" width="760" />
+  <img src="docs/store/phone-1.png" alt="Practice 457 kHz Searches — ARCore 6DoF tracking with curved dipole flux physics" width="215" />
+  <img src="docs/store/phone-2.png" alt="Train With Your Beacon — Six brands with custom park or yard search spaces" width="215" />
+  <img src="docs/store/phone-3.png" alt="Authentic Beacon Displays — Model-specific LED, LCD, and 457 kHz audio beeps" width="215" />
+  <img src="docs/store/phone-4.png" alt="Grade Every Probe Strike — Inspect burial error, walked path, and dipole flux loops" width="215" />
 </p>
 
-## Development
+## Desktop Simulator
+
+<p align="center">
+  <img src="docs/screenshots/desktop.png" alt="BeaconAR desktop Virtual Walk search screen" width="760" />
+</p>
+
+## Features in Release
+
+No stable release has been published yet. All builds so far are prereleases.
+
+## Features in Prerelease (`v0.1.0-alpha.1`)
+
+Included in the [`v0.1.0-alpha.1`](https://github.com/ausgarcia/avalanche-beacon-ar/releases/tag/v0.1.0-alpha.1) Android APK:
+
+- **ARCore 6DoF Tracking + Virtual Walk Fallback**: Live camera background and real-world 6DoF floor tracking on ARCore-capable Android devices, with a touch/keyboard (`WASD` / arrow keys) Virtual Walk simulator on web or unsupported devices.
+- **Open-Space Presets & Custom Dimensions**: Small Space / Fine Search (`5 × 5 m`), Medium Space / Coarse → Fine (`15 × 15 m`), Large Field / Full Search (`40 × 40 m`), plus Custom Space width, length, minimum spawn distance, and signal range sliders.
+- **457 kHz Magnetic Dipole Simulation & Audio**: 3D dipole flux-line math (curved flux paths, U-turn detection, fine-search arrow hideout, burial depth) paired with model-specific Web Audio beeps.
+- **4 Initial Beacon Models**: Mammut Barryvox, BCA Tracker 4, Black Diamond / Pieps Recon X, and Ortovox Diract Voice.
+- **Start Probing & Debrief Radar**: Probe guess workflow (`Space` or button) graded as Probe Strike (`≤ 0.5 m`), Spiral Hit (`≤ 1.0 m`), or Miss (`> 1.0 m`), with exact horizontal error, AR target/probe reveal, and a top-down debrief radar.
+
+### Unreleased on `main` (ahead of `v0.1.0-alpha.1`)
+
+- **9 Beacon Models Across 6 Brands**: Added Mammut Barryvox S2, Pieps Pro IPS / Guide BT, Ortovox 3+, Arva Neo BT Pro, and Classic Analog (F1) with brand-tabbed selection and model-specific faces.
+- **Easy Mode (AR RF Field)**: Live 457 kHz curved flux-line overlay and discovered field samples rendered in AR as you move.
+- **Post-Probe Dipole Field & Collapsible Debrief**: Full dipole flux loops on the AR overlay and debrief radar, plus a collapsible result card (`Inspect AR` / `Show Summary`) with Virtual Walk inspection controls.
+- **Camera Pass-Through Toggle & High-Contrast Backdrop**: Switch between live AR camera pass-through and a solid outdoor-readable snow-day backdrop.
+- **Low/Stand Height Toggle & Custom Space Validation**: Crouch toggle (`Low`/`Stand` or `C` key) for fine-search bracketing near the ground, plus automatic clamping of minimum spawn distance to fit custom spaces.
+
+## Tech Stack
+
+- **Web / UI**: TypeScript, Vite, HTML5 2D Canvas (3D projection overlay), Web Audio API
+- **Native Android**: Capacitor 9, custom ARCore plugin (`ARTrackerPlugin`, `ARCameraRenderer`)
+- **Testing**: Vitest
+
+## Getting Started
+
+### Prerequisites
+
+- Node.js 20+ and npm
+- For Android builds: Android SDK (`platform-tools`, `platforms;android-37.0`, `build-tools;37.0.0`) and JDK
+
+### Development (Web Simulator)
 
 ```bash
 npm install
-npm run dev        # Launch browser Virtual Walk dev server
-npm test           # Run Vitest unit tests (dipole physics, spawning, models)
-npm run build      # TypeScript typecheck + Vite production build
+npm run dev
 ```
 
-### Android APK Build
+Open the local Vite URL in a browser to practice with the Virtual Walk simulator (`WASD` / arrow keys to move and turn, `C` to toggle low/stand height, `Space` to probe).
+
+### Scripts
+
+```bash
+npm test              # Run dipole & session unit tests (Vitest)
+npm run build         # Type-check and build web bundle to dist/
+npm run preview       # Preview the production web build
+npm run android:sync  # Build web assets and sync into android/
+```
+
+### Android Debug APK
 
 ```bash
 npm run android:sync
 cd android && ./gradlew assembleDebug
-# Output: android/app/build/outputs/apk/debug/app-debug.apk
 ```
-
-> **Note:** BeaconAR is a training simulator and does not transmit or receive real 457 kHz avalanche transceiver signals. Never use it as a substitute for a real avalanche beacon in backcountry terrain.
