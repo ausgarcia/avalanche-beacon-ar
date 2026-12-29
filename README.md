@@ -1,4 +1,7 @@
-# BeaconAR (`avalanche-beacon-ar`)
+<h1>
+  <img src="public/favicon.svg" alt="BeaconAR App Icon" width="40" height="40" align="absmiddle" />
+  &nbsp;BeaconAR (<code>avalanche-beacon-ar</code>)
+</h1>
 
 <p align="center">
   <img src="docs/store/feature-graphic.png" alt="BeaconAR — Solo AR avalanche beacon search trainer" width="100%" />
@@ -31,21 +34,16 @@ No stable release has been published yet. All builds so far are prereleases.
 
 ## Features in Prerelease (`v0.1.0-alpha.1`)
 
-Included in the [`v0.1.0-alpha.1`](https://github.com/ausgarcia/avalanche-beacon-ar/releases/tag/v0.1.0-alpha.1) Android APK:
+Included in the latest [`v0.1.0-alpha.1`](https://github.com/ausgarcia/avalanche-beacon-ar/releases/tag/v0.1.0-alpha.1) Android APK:
 
 - **ARCore 6DoF Tracking + Virtual Walk Fallback**: Live camera background and real-world 6DoF floor tracking on ARCore-capable Android devices, with a touch/keyboard (`WASD` / arrow keys) Virtual Walk simulator on web or unsupported devices.
-- **Open-Space Presets & Custom Dimensions**: Small Space / Fine Search (`5 × 5 m`), Medium Space / Coarse → Fine (`15 × 15 m`), Large Field / Full Search (`40 × 40 m`), plus Custom Space width, length, minimum spawn distance, and signal range sliders.
-- **457 kHz Magnetic Dipole Simulation & Audio**: 3D dipole flux-line math (curved flux paths, U-turn detection, fine-search arrow hideout, burial depth) paired with model-specific Web Audio beeps.
-- **4 Initial Beacon Models**: Mammut Barryvox, BCA Tracker 4, Black Diamond / Pieps Recon X, and Ortovox Diract Voice.
-- **Start Probing & Debrief Radar**: Probe guess workflow (`Space` or button) graded as Probe Strike (`≤ 0.5 m`), Spiral Hit (`≤ 1.0 m`), or Miss (`> 1.0 m`), with exact horizontal error, AR target/probe reveal, and a top-down debrief radar.
-
-### Unreleased on `main` (ahead of `v0.1.0-alpha.1`)
-
-- **9 Beacon Models Across 6 Brands**: Added Mammut Barryvox S2, Pieps Pro IPS / Guide BT, Ortovox 3+, Arva Neo BT Pro, and Classic Analog (F1) with brand-tabbed selection and model-specific faces.
-- **Easy Mode (AR RF Field)**: Live 457 kHz curved flux-line overlay and discovered field samples rendered in AR as you move.
-- **Post-Probe Dipole Field & Collapsible Debrief**: Full dipole flux loops on the AR overlay and debrief radar, plus a collapsible result card (`Inspect AR` / `Show Summary`) with Virtual Walk inspection controls.
-- **Camera Pass-Through Toggle & High-Contrast Backdrop**: Switch between live AR camera pass-through and a solid outdoor-readable snow-day backdrop.
-- **Low/Stand Height Toggle & Custom Space Validation**: Crouch toggle (`Low`/`Stand` or `C` key) for fine-search bracketing near the ground, plus automatic clamping of minimum spawn distance to fit custom spaces.
+- **Open-Space Presets & Custom Dimensions**: Small Space / Fine Search (`5 × 5 m`), Medium Space / Coarse → Fine (`15 × 15 m`), Large Field / Full Search (`40 × 40 m`), plus Custom Space width, length, minimum spawn distance (auto-clamped to fit), and signal range sliders.
+- **9 Beacon Models Across 6 Brands (Brand → Model Selector)**: Mammut (Barryvox, Barryvox S2), BCA (Tracker 4), Black Diamond / Pieps (Recon X, Pieps Pro IPS / Guide BT), Ortovox (Diract Voice, 3+), Arva (Neo BT Pro), and Classic Analog (F1 with steady 1 Hz pulse, 3D single-antenna sweep loudness, 5-LED bar, and attenuator stages).
+- **457 kHz Magnetic Dipole Simulation & Audio**: 3D dipole flux-line math (curved flux paths, U-turn detection, fine-search arrow hideout, burial depth) paired with model-specific Web Audio beeps and Diract voice cues.
+- **Easy Mode (AR RF Field) & End-of-Search Dipole Reveal**: Progressively draws curved 457 kHz flux-line ribbons and arrowheads in AR as you walk, then reveals the full 3D dipole loops and top-down debrief radar after probing.
+- **High-Contrast Outdoor Light UI & Camera Pass-Through Toggle**: Sunlight-readable UI with a `Camera Pass-Through` toggle (`On / Off` on Setup and `Cam On / Cam Off` in the search HUD) to switch between live ARCore camera and a solid snow-day backdrop.
+- **Start Probing, Low/Stand Height Toggle & Collapsible Debrief**: Probe guess workflow (`Space` or button) graded as Probe Strike (`≤ 0.5 m`), Spiral Hit (`≤ 1.0 m`), or Miss (`> 1.0 m`), crouch toggle (`Low`/`Stand` or `C` key) for fine-search bracketing, and collapsible `Inspect AR` / `Show Summary` debrief card.
+- **Android Adaptive App Icon**: Custom B3a-1 BeaconAR adaptive launcher icon across all Android `mipmap-*dpi` densities and web favicon.
 
 ## Tech Stack
 
