@@ -457,7 +457,7 @@ body.ar-camera-live {
   justify-content: space-between;
   padding: calc(var(--safe-top) + 10px) 14px calc(var(--safe-bottom) + 14px);
   pointer-events: auto;
-  touch-action: none;
+  touch-action: pan-y;
 }
 
 .search-screen.solid-backdrop {
