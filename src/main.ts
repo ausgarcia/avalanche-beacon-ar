@@ -1064,6 +1064,7 @@ function renderSearching(): void {
     if (state.easyMode) {
       usedEasyModeInDrill = true;
     }
+    savePrefs();
     render();
   });
   document.getElementById('btn-mute')?.addEventListener('click', () => {
@@ -1072,6 +1073,7 @@ function renderSearching(): void {
   });
   document.getElementById('btn-bg')?.addEventListener('click', () => {
     state.cameraPassthrough = !state.cameraPassthrough;
+    savePrefs();
     render();
   });
   document.getElementById('btn-abort')?.addEventListener('click', () => {
