@@ -653,6 +653,8 @@ export class SearchSession {
       records.reduce((sum, r) => sum + r.horizontalErrorM, 0) / Math.max(1, records.length);
     const avgSlant =
       records.reduce((sum, r) => sum + r.slantErrorM, 0) / Math.max(1, records.length);
+    const worstHoriz =
+      records.length > 0 ? Math.max(...records.map((r) => r.horizontalErrorM)) : avgHoriz;
     const primaryRec = records[records.length - 1];
 
     return {
@@ -660,7 +662,7 @@ export class SearchSession {
       transmitter: primaryRec?.transmitter ?? this.transmitter,
       horizontalErrorM: avgHoriz,
       slantErrorM: avgSlant,
-      grade: gradeProbeError(avgHoriz),
+      grade: gradeProbeError(worstHoriz),
       elapsedSec: this.getElapsedSec(nowMs),
       pathLengthM: totalPath,
       signalAcquiredSec: this.signalAcquiredSec,
