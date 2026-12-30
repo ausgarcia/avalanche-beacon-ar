@@ -1354,6 +1354,7 @@ function bindJoystick(prefix: string): void {
       btn.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
+          if (e.repeat) return;
           tracker.bracketStep(fwdSign * 0.15, rightSign * 0.15);
         }
       });
@@ -1708,13 +1709,15 @@ function syncKeyboardSim(changedCode: string): void {
   if (state.activeMode !== 'simulated') return;
   if (tracker.isSimBracketMode()) {
     if (MOVE_KEYS.has(changedCode) || TURN_KEYS.has(changedCode)) {
-      const fwd =
+      const rawFwd =
         (keysDown.has('KeyW') || keysDown.has('ArrowUp') ? 1 : 0) -
         (keysDown.has('KeyS') || keysDown.has('ArrowDown') ? 1 : 0);
-      const right =
+      const rawRight =
         (keysDown.has('KeyD') || keysDown.has('ArrowRight') ? 1 : 0) -
         (keysDown.has('KeyA') || keysDown.has('ArrowLeft') ? 1 : 0);
-      tracker.setSimMove(fwd, right);
+      const mag = Math.hypot(rawFwd, rawRight);
+      const scale = mag > 1 ? 1 / mag : 1;
+      tracker.setSimMove(rawFwd * scale, rawRight * scale);
     }
     return;
   }
