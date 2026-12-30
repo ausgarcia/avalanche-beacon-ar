@@ -945,11 +945,11 @@ function bindJoystick(prefix: string): void {
   if (!pad || !knob) return;
 
   let activePointerId: number | null = null;
-  const maxRadius = 36;
   const deadzone = 0.12;
 
   const updateFromClient = (clientX: number, clientY: number) => {
     const rect = pad.getBoundingClientRect();
+    const maxRadius = Math.max(20, rect.width / 2 - 16);
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
     let dx = clientX - cx;

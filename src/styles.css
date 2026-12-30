@@ -2621,3 +2621,61 @@ button.cockpit-stats-bar:active {
   text-align: center;
   line-height: 1.25;
 }
+
+@media (max-height: 740px) {
+  .search-screen {
+    padding: calc(var(--safe-top) + 6px) 12px calc(var(--safe-bottom) + 8px);
+    overflow-y: auto;
+  }
+
+  .beacon-stage {
+    min-height: 0;
+    margin: 4px 0;
+  }
+
+  .beacon-stage #beacon-face-host {
+    transform: scale(0.84);
+    transform-origin: center center;
+  }
+
+  .hud-bottom {
+    gap: 6px;
+  }
+
+  .joystick-dock {
+    padding: 4px 10px;
+    gap: 12px;
+  }
+
+  .joy-pad {
+    width: 84px;
+    height: 84px;
+  }
+
+  .joy-knob {
+    width: 34px;
+    height: 34px;
+  }
+
+  .probe-btn {
+    padding: 11px 14px;
+    font-size: 14px;
+  }
+}
+
+@media (max-height: 640px) {
+  .beacon-stage #beacon-face-host {
+    transform: scale(0.72);
+    transform-origin: center center;
+  }
+
+  .joy-pad {
+    width: 74px;
+    height: 74px;
+  }
+
+  .joy-knob {
+    width: 30px;
+    height: 30px;
+  }
+}
