@@ -921,7 +921,15 @@ function renderSetup(): void {
   });
 
   document.getElementById('btn-toggle-rf')?.addEventListener('click', () => {
-    state.easyMode = !state.easyMode;
+    if (!state.easyMode) {
+      showRfConfirmModal(false, () => {
+        state.easyMode = true;
+        savePrefs();
+        render();
+      });
+      return;
+    }
+    state.easyMode = false;
     savePrefs();
     render();
   });
@@ -931,6 +939,60 @@ function renderSetup(): void {
     state.preferredMode = state.preferredMode === 'arcore' ? 'simulated' : 'arcore';
     savePrefs();
     render();
+  });
+}
+
+function showRfConfirmModal(inDrill: boolean, onConfirm: () => void): void {
+  document.getElementById('rf-confirm-overlay')?.remove();
+  const overlayEl = document.createElement('div');
+  overlayEl.id = 'rf-confirm-overlay';
+  overlayEl.className = 'rf-modal-backdrop';
+  overlayEl.setAttribute('role', 'dialog');
+  overlayEl.setAttribute('aria-modal', 'true');
+  overlayEl.setAttribute('aria-labelledby', 'rf-modal-title');
+  overlayEl.innerHTML = `
+    <div class="rf-modal-card">
+      <div class="rf-modal-badge">EASY MODE • UNRANKED</div>
+      <h2 class="rf-modal-title" id="rf-modal-title">${
+        inDrill ? 'Turn on RF Field mid-drill?' : 'Turn on Easy Mode (RF Field)?'
+      }</h2>
+      <p class="rf-modal-body">${
+        inDrill
+          ? 'Showing live 457 kHz flux lines helps you learn how beacons follow curved fields, but <strong>this drill will no longer count toward your Official Stats</strong>.'
+          : 'Live 457 kHz flux lines help you learn how beacons follow curved fields, but <strong>drills with RF Field enabled will not count toward your Official Stats</strong>.'
+      }</p>
+      <div class="rf-modal-actions">
+        <button class="secondary-btn rf-modal-btn" id="rf-modal-cancel">${
+          inDrill ? 'Keep Ranked' : 'Cancel'
+        }</button>
+        <button class="primary-btn rf-modal-btn" id="rf-modal-confirm">${
+          inDrill ? 'Turn RF On' : 'Enable RF Field'
+        }</button>
+      </div>
+    </div>
+  `;
+
+  const close = () => {
+    window.removeEventListener('keydown', onKeyDown);
+    overlayEl.remove();
+  };
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      close();
+    }
+  };
+
+  overlayEl.addEventListener('click', (e) => {
+    if (e.target === overlayEl) close();
+  });
+  document.body.appendChild(overlayEl);
+  window.addEventListener('keydown', onKeyDown);
+
+  document.getElementById('rf-modal-cancel')?.addEventListener('click', close);
+  document.getElementById('rf-modal-confirm')?.addEventListener('click', () => {
+    close();
+    onConfirm();
   });
 }
 
@@ -1135,6 +1197,15 @@ function renderSearching(): void {
   `;
 
   document.getElementById('btn-rf')?.addEventListener('click', () => {
+    if (!state.easyMode && !usedEasyModeInDrill) {
+      showRfConfirmModal(true, () => {
+        state.easyMode = true;
+        usedEasyModeInDrill = true;
+        savePrefs();
+        render();
+      });
+      return;
+    }
     state.easyMode = !state.easyMode;
     if (state.easyMode) {
       usedEasyModeInDrill = true;
