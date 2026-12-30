@@ -22,6 +22,8 @@ export interface StatsSummary {
   hitRatePct: number | null;
   avgTimeSec: number | null;
   bestTimeSec: number | null;
+  bestStrikeTimeSec: number | null;
+  totalTimeSec: number;
   currentStrikeStreak: number;
   bestStrikeStreak: number;
   lastRecord: OfficialDrillRecord | null;
@@ -107,6 +109,8 @@ export function computeStatsSummary(
       hitRatePct: null,
       avgTimeSec: null,
       bestTimeSec: null,
+      bestStrikeTimeSec: null,
+      totalTimeSec: 0,
       currentStrikeStreak: 0,
       bestStrikeStreak: 0,
       lastRecord: null,
@@ -121,6 +125,7 @@ export function computeStatsSummary(
   let missCount = 0;
   let sumTimeSec = 0;
   let bestTimeSec = Infinity;
+  let bestStrikeTimeSec = Infinity;
   let runningStreak = 0;
   let bestStrikeStreak = 0;
 
@@ -133,6 +138,7 @@ export function computeStatsSummary(
 
     if (r.grade === 'strike') {
       strikeCount += 1;
+      if (r.elapsedSec < bestStrikeTimeSec) bestStrikeTimeSec = r.elapsedSec;
       runningStreak += 1;
       if (runningStreak > bestStrikeStreak) bestStrikeStreak = runningStreak;
     } else {
@@ -154,6 +160,8 @@ export function computeStatsSummary(
     hitRatePct: Math.round(((strikeCount + closeCount) / totalDrills) * 100),
     avgTimeSec: sumTimeSec / totalDrills,
     bestTimeSec,
+    bestStrikeTimeSec: Number.isFinite(bestStrikeTimeSec) ? bestStrikeTimeSec : null,
+    totalTimeSec: sumTimeSec,
     currentStrikeStreak: runningStreak,
     bestStrikeStreak,
     lastRecord: records[totalDrills - 1],

@@ -490,7 +490,13 @@ function renderSetup(): void {
             <div class="kpi-card">
               <div class="kpi-label">Avg Search Time</div>
               <div class="kpi-val">${statsSummary.avgTimeSec !== null ? formatTime(statsSummary.avgTimeSec) : '—'}</div>
-              <div class="kpi-sub">${statsSummary.bestTimeSec !== null ? `Best ${formatTime(statsSummary.bestTimeSec)}` : 'No timed runs yet'}</div>
+              <div class="kpi-sub">${
+                statsSummary.bestStrikeTimeSec !== null
+                  ? `Fastest strike ${formatTime(statsSummary.bestStrikeTimeSec)} • Total ${formatTime(statsSummary.totalTimeSec)}`
+                  : statsSummary.bestTimeSec !== null
+                    ? `Best ${formatTime(statsSummary.bestTimeSec)} • Total ${formatTime(statsSummary.totalTimeSec)}`
+                    : 'No timed runs yet'
+              }</div>
             </div>
           </div>
 

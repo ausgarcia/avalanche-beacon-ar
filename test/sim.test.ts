@@ -302,6 +302,8 @@ describe('session spawning and probing', () => {
     expect(summary.hitRatePct).toBe(75);
     expect(summary.avgTimeSec).toBeCloseTo(35, 4);
     expect(summary.bestTimeSec).toBeCloseTo(20, 4);
+    expect(summary.bestStrikeTimeSec).toBeCloseTo(20, 4);
+    expect(summary.totalTimeSec).toBeCloseTo(140, 4);
     expect(summary.bestStrikeStreak).toBe(2);
     expect(summary.currentStrikeStreak).toBe(0);
   });
