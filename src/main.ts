@@ -24,8 +24,11 @@ import type {
   BeaconBrandId,
   BeaconModelId,
   BeaconReading,
+  BurialCount,
   Pose6DoF,
   ProbeResult,
+  ScenarioConfig,
+  SearcherCount,
   SpaceConfig,
   SpacePresetId,
 } from './sim/types';
@@ -33,7 +36,7 @@ import { renderBeaconFace } from './ui/beacons';
 import { renderDebriefRadarSVG } from './ui/radar';
 
 type Screen = 'setup' | 'searching' | 'result';
-type SetupView = 'home' | 'space' | 'beacon' | 'stats';
+type SetupView = 'home' | 'space' | 'scenario' | 'beacon' | 'stats';
 type SlideDir = 'none' | 'forward' | 'back';
 
 interface AppState {
@@ -42,6 +45,7 @@ interface AppState {
   setupSlideDir: SlideDir;
   selectedPreset: SpacePresetId;
   customConfig: SpaceConfig;
+  scenario: ScenarioConfig;
   selectedBrand: BeaconBrandId;
   selectedModel: BeaconModelId;
   preferredMode: TrackerMode;
@@ -112,6 +116,10 @@ const state: AppState = {
     burialDepthMinM: 0.5,
     burialDepthMaxM: 1.1,
   },
+  scenario: {
+    burialCount: 1,
+    searcherCount: 1,
+  },
   selectedBrand: 'mammut',
   selectedModel: 'barryvox',
   preferredMode: 'arcore',
@@ -145,12 +153,21 @@ function loadSavedPrefs(): void {
     }
     if (p.customConfig && typeof p.customConfig === 'object') {
       const c = p.customConfig as Partial<SpaceConfig>;
-      if (typeof c.widthM === 'number') state.customConfig.widthM = Math.max(3, Math.min(60, c.widthM));
-      if (typeof c.lengthM === 'number') state.customConfig.lengthM = Math.max(3, Math.min(60, c.lengthM));
+      if (typeof c.widthM === 'number') state.customConfig.widthM = Math.max(3, Math.min(200, c.widthM));
+      if (typeof c.lengthM === 'number') state.customConfig.lengthM = Math.max(3, Math.min(200, c.lengthM));
       if (typeof c.signalRangeM === 'number') state.customConfig.signalRangeM = Math.max(4, Math.min(70, c.signalRangeM));
       const maxMin = getMaxValidMinSpawnDistance(state.customConfig.widthM, state.customConfig.lengthM);
       if (typeof c.minSpawnDistanceM === 'number') {
         state.customConfig.minSpawnDistanceM = Math.max(1.5, Math.min(maxMin, c.minSpawnDistanceM));
+      }
+    }
+    if (p.scenario && typeof p.scenario === 'object') {
+      const sc = p.scenario as Partial<ScenarioConfig>;
+      if (sc.burialCount === 1 || sc.burialCount === 2 || sc.burialCount === 3) {
+        state.scenario.burialCount = sc.burialCount;
+      }
+      if (sc.searcherCount === 1 || sc.searcherCount === 2 || sc.searcherCount === 3) {
+        state.scenario.searcherCount = sc.searcherCount;
       }
     }
   } catch {
@@ -169,6 +186,7 @@ function savePrefs(): void {
         easyMode: state.easyMode,
         preferredMode: state.preferredMode,
         customConfig: state.customConfig,
+        scenario: state.scenario,
       })
     );
   } catch {
@@ -190,10 +208,29 @@ let latestReading: BeaconReading | null = null;
 let probeResult: ProbeResult | null = null;
 let lowestReadingM: number | null = null;
 let hudLastRenderMs = 0;
+let lastPoseWallMs = 0;
+let markBannerText: string | null = null;
+let markBannerUntilMs = 0;
 
 function getActiveSpaceConfig(): SpaceConfig {
   if (state.selectedPreset === 'custom') return state.customConfig;
   return SPACE_PRESETS[state.selectedPreset];
+}
+
+function getSpaceRecommendedMode(cfg: SpaceConfig): 'arcore' | 'joystick' | 'either' {
+  if (cfg.recommendedMode) return cfg.recommendedMode;
+  const maxDim = Math.max(cfg.widthM, cfg.lengthM);
+  if (maxDim >= 50) return 'joystick';
+  if (maxDim >= 30) return 'either';
+  return 'arcore';
+}
+
+function getStripWalkSpeed(cfg: SpaceConfig): number {
+  const maxDim = Math.max(cfg.widthM, cfg.lengthM);
+  if (maxDim >= 160) return 5.5;
+  if (maxDim >= 90) return 4.2;
+  if (maxDim >= 45) return 3.2;
+  return 2.2;
 }
 
 function setCameraBodyClass(liveAR: boolean): void {
@@ -208,12 +245,19 @@ async function startPractice(): Promise<void> {
   latestPose = null;
   latestReading = null;
   lowestReadingM = null;
+  lastPoseWallMs = 0;
+  markBannerText = null;
+  markBannerUntilMs = 0;
   usedEasyModeInDrill = state.easyMode;
   lastProbeCounted = true;
   confirmingStatsReset = false;
   state.setupView = 'home';
   state.setupSlideDir = 'none';
   state.resultCollapsed = false;
+
+  const cfg = getActiveSpaceConfig();
+  tracker.setSimBracketMode(false);
+  tracker.setSimBaseWalkSpeed(getStripWalkSpeed(cfg));
 
   const mode = await tracker.start(state.preferredMode, handlePoseUpdate);
   state.activeMode = mode;
@@ -229,13 +273,17 @@ function isPoseTracked(pose: Pose6DoF | null): pose is Pose6DoF {
 
 function handlePoseUpdate(pose: Pose6DoF): void {
   latestPose = pose;
+  const nowWallMs = Date.now();
+  const dtSec = lastPoseWallMs > 0 ? Math.min(0.15, (nowWallMs - lastPoseWallMs) / 1000) : 0.016;
+  lastPoseWallMs = nowWallMs;
+
   const config = getActiveSpaceConfig();
   const model = BEACON_MODELS[state.selectedModel];
   const tracked = isPoseTracked(pose);
 
-  // Wait until tracking is active (or simulated) before spawning the beacon at user's origin
+  // Wait until tracking is active (or simulated) before spawning the beacon(s) at user's origin
   if (!session && tracked) {
-    session = new SearchSession(pose, config);
+    session = new SearchSession(pose, config, Math.random, nowWallMs, state.scenario);
   }
 
   if (session && tracked) {
@@ -245,10 +293,15 @@ function handlePoseUpdate(pose: Pose6DoF): void {
     }
   }
 
+  let activeTx = session?.transmitter ?? null;
   if (session && tracked && state.screen === 'searching') {
-    const reading = evaluateBeaconReading(pose, session.transmitter, model, config.signalRangeM);
+    session.stepCompanions(dtSec, nowWallMs);
+    activeTx = session.getActiveTransmitter(pose).transmitter;
+    const rawReading = evaluateBeaconReading(pose, activeTx, model, config.signalRangeM);
+    // Regular mode: readings only refresh with active flux change (moving/sweeping). Training (RF On) keeps them on screen.
+    const reading = state.easyMode ? rawReading : session.applyMotionGate(pose, rawReading, nowWallMs);
     latestReading = reading;
-    session.recordStep(pose, reading.displayDistanceM, Date.now(), reading.signalStrength);
+    session.recordStep(pose, reading.displayDistanceM, nowWallMs, reading.signalStrength);
     if (reading.displayDistanceM !== null) {
       if (lowestReadingM === null || reading.displayDistanceM < lowestReadingM) {
         lowestReadingM = reading.displayDistanceM;
@@ -262,11 +315,12 @@ function handlePoseUpdate(pose: Pose6DoF): void {
     state.easyMode &&
     state.screen === 'searching' &&
     session &&
+    activeTx &&
     tracked &&
     latestReading?.hasSignal
   ) {
     const center = { x: pose.position.x, y: session.area.groundY, z: pose.position.z };
-    const traced = traceLocalFluxSegment(center, session.transmitter, 4.5, 0.3);
+    const traced = traceLocalFluxSegment(center, activeTx, 4.5, 0.3);
     liveFluxSegment = { points: traced.points, tangent: traced.tangent, center };
   }
 
@@ -283,6 +337,8 @@ function handlePoseUpdate(pose: Pose6DoF): void {
     liveFluxSegment,
     showEndField: state.showEndField,
     solidBackdrop: !state.cameraPassthrough,
+    companions: session?.getCompanions() ?? [],
+    markedProbes: session?.getBurialProbes() ?? [],
   });
 
   // Update DOM HUD at ~15 Hz during active search to keep layout fast
@@ -295,7 +351,24 @@ function handlePoseUpdate(pose: Pose6DoF): void {
 
 function triggerProbe(): void {
   if (!session || !isPoseTracked(latestPose)) return;
-  probeResult = session.probe(latestPose);
+  const outcome = session.probeOrMark(latestPose);
+
+  if (!outcome.finished) {
+    const rec = outcome.record;
+    markBannerText = `Marked Burial #${rec.transmitterIndex + 1} (${rec.horizontalErrorM.toFixed(2)} m off) — ${outcome.remaining} ${outcome.remaining === 1 ? 'burial' : 'burials'} left`;
+    markBannerUntilMs = Date.now() + 4500;
+    lowestReadingM = null;
+    tracker.setSimBracketMode(false);
+    audio.playProbeTone(rec.grade === 'strike');
+    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      navigator.vibrate(rec.grade === 'strike' ? [40, 40, 80] : 60);
+    }
+    render();
+    return;
+  }
+
+  probeResult = outcome.result;
+  tracker.setSimBracketMode(false);
   const spaceCfg = getActiveSpaceConfig();
   const record: OfficialDrillRecord = {
     timestampMs: Date.now(),
@@ -349,6 +422,10 @@ function updateSearchHudInPlace(): void {
   const trackEl = document.getElementById('hud-track-label');
   const trackDot = document.getElementById('hud-track-dot');
   const probeBtn = document.getElementById('btn-probe') as HTMLButtonElement | null;
+  const companionBanner = document.getElementById('hud-companion-banner');
+  const markBanner = document.getElementById('hud-mark-banner');
+  const bracketLowEl = document.getElementById('bracket-low-val');
+  const bracketBtn = document.getElementById('search-sim-bracket');
 
   if (timerEl && session) {
     timerEl.textContent = formatTime(session.getElapsedSec());
@@ -361,15 +438,55 @@ function updateSearchHudInPlace(): void {
         ? isOk
           ? 'ARCore 6DoF'
           : 'Scanning floor…'
-        : 'Joystick';
+        : tracker.isSimBracketMode()
+          ? 'Bracket Search'
+          : 'Joystick';
   }
   if (probeBtn) {
     const canProbe = Boolean(session && isPoseTracked(latestPose));
     probeBtn.disabled = !canProbe;
-    probeBtn.textContent = canProbe ? 'START PROBING (GUESS HERE)' : 'WAITING FOR TRACKING…';
+    if (!canProbe) {
+      probeBtn.textContent = 'WAITING FOR TRACKING…';
+    } else if (session && session.transmitters.length > 1) {
+      const info = session.getMultiInfo();
+      probeBtn.textContent =
+        info.unmarked > 1
+          ? `PROBE & MARK (#${info.marked + 1} OF ${info.total})`
+          : `PROBE FINAL (#${info.total} OF ${info.total})`;
+    } else {
+      probeBtn.textContent = 'START PROBING (GUESS HERE)';
+    }
+  }
+  if (companionBanner && session) {
+    const callout = session.getLatestCompanionCallout(Date.now());
+    if (callout) {
+      companionBanner.textContent = callout;
+      companionBanner.classList.remove('hidden');
+    } else {
+      companionBanner.classList.add('hidden');
+    }
+  }
+  if (markBanner) {
+    if (markBannerText && Date.now() < markBannerUntilMs) {
+      markBanner.textContent = markBannerText;
+      markBanner.classList.remove('hidden');
+    } else {
+      markBanner.classList.add('hidden');
+    }
+  }
+  if (bracketLowEl) {
+    bracketLowEl.textContent = lowestReadingM !== null ? `${lowestReadingM.toFixed(1)}m` : '--.-m';
+  }
+  if (bracketBtn && latestReading) {
+    bracketBtn.classList.toggle('pulse-hint', latestReading.isFineSearch && !tracker.isSimBracketMode());
   }
   if (faceHost && latestReading) {
-    faceHost.innerHTML = renderBeaconFace(state.selectedModel, latestReading, lowestReadingM);
+    faceHost.innerHTML = renderBeaconFace(
+      state.selectedModel,
+      latestReading,
+      lowestReadingM,
+      session?.getMultiInfo()
+    );
   }
 }
 
@@ -408,6 +525,11 @@ function formatGradeLabel(grade: ProbeResult['grade'] | null): string {
   return '';
 }
 
+function renderModeRecBadge(rec: 'arcore' | 'joystick' | 'either'): string {
+  const label = rec === 'arcore' ? 'Best: ARCore walk' : rec === 'joystick' ? 'Best: Joystick' : 'ARCore or Joystick';
+  return `<div class="mode-rec-badge mode-rec-${rec}">${label}</div>`;
+}
+
 function renderSpaceDiagramSVG(presetId: SpacePresetId, active: boolean): string {
   const stroke = active ? '#c2410c' : '#0284c7';
   const fill = active ? 'rgba(234,88,12,0.12)' : 'rgba(2,132,199,0.1)';
@@ -438,6 +560,18 @@ function renderSpaceDiagramSVG(presetId: SpacePresetId, active: boolean): string
         <path d="M76 22 Q86 20 90 18" fill="none" stroke="#7e22ce" stroke-width="2" stroke-dasharray="3 2" />
         <circle cx="90" cy="18" r="5" fill="#ea580c" stroke="#0f172a" stroke-width="1.4" />
         <circle cx="22" cy="60" r="4" fill="#0f172a" />
+      </svg>`;
+  }
+  if (presetId === 'strip_50' || presetId === 'strip_100' || presetId === 'strip_200') {
+    const label = presetId === 'strip_50' ? '50m' : presetId === 'strip_100' ? '100m' : '200m';
+    return `
+      <svg class="space-diagram-svg" viewBox="0 0 112 76" aria-hidden="true">
+        <rect x="6" y="6" width="100" height="64" rx="7" fill="${fill}" stroke="${stroke}" stroke-width="2" stroke-dasharray="5 3" />
+        <path d="M18 62 L18 14 L42 14 L42 62 L66 14 L66 62 L90 18" fill="none" stroke="#0369a1" stroke-width="1.8" stroke-linejoin="round" />
+        <circle cx="90" cy="18" r="4.8" fill="#ea580c" stroke="#0f172a" stroke-width="1.4" />
+        <circle cx="18" cy="62" r="3.8" fill="#0f172a" />
+        <rect x="74" y="50" width="28" height="15" rx="4" fill="#0f172a" opacity="0.82" />
+        <text x="88" y="61" text-anchor="middle" font-size="8.5" font-weight="800" fill="#ffffff" font-family="sans-serif">${label}</text>
       </svg>`;
   }
   return `
@@ -628,6 +762,7 @@ function renderSetup(): void {
                   <div class="space-tile-title">${p.widthM} × ${p.lengthM} m</div>
                   <div class="space-tile-fidelity">${p.fidelity}</div>
                   <div class="space-tile-meta">Min ${p.minSpawnDistanceM}m • Range ${p.signalRangeM}m</div>
+                  ${renderModeRecBadge(getSpaceRecommendedMode(p))}
                 </button>`;
             }).join('')}
             <button class="space-visual-tile ${state.selectedPreset === 'custom' ? 'selected' : ''}" data-preset="custom">
@@ -637,6 +772,7 @@ function renderSetup(): void {
               <div class="space-tile-title" id="custom-card-title">Custom (${cfg.widthM} × ${cfg.lengthM} m)</div>
               <div class="space-tile-fidelity">Dial in exact dimensions</div>
               <div class="space-tile-meta" id="custom-card-meta">Min ${cfg.minSpawnDistanceM}m • Range ${cfg.signalRangeM}m</div>
+              ${renderModeRecBadge(getSpaceRecommendedMode(cfg))}
             </button>
           </div>
 
@@ -646,11 +782,11 @@ function renderSetup(): void {
             <div class="custom-panel subscreen-custom">
               <div class="slider-row">
                 <div class="slider-head"><span>Width</span><strong id="val-width">${cfg.widthM} m</strong></div>
-                <input type="range" id="sl-width" min="3" max="60" step="1" value="${cfg.widthM}" />
+                <input type="range" id="sl-width" min="3" max="200" step="1" value="${cfg.widthM}" />
               </div>
               <div class="slider-row">
                 <div class="slider-head"><span>Length (forward)</span><strong id="val-length">${cfg.lengthM} m</strong></div>
-                <input type="range" id="sl-length" min="3" max="60" step="1" value="${cfg.lengthM}" />
+                <input type="range" id="sl-length" min="3" max="200" step="1" value="${cfg.lengthM}" />
               </div>
               <div class="slider-row">
                 <div class="slider-head"><span>Min Spawn Distance</span><strong id="val-min">${cfg.minSpawnDistanceM} m</strong></div>
@@ -810,6 +946,88 @@ function renderSetup(): void {
     return;
   }
 
+  if (state.setupView === 'scenario') {
+    const bCount = state.scenario.burialCount;
+    const sCount = state.scenario.searcherCount;
+    appEl.innerHTML = `
+      <div class="setup-screen subscreen ${slideClass}">
+        <div class="subscreen-inner">
+          <div class="subscreen-nav">
+            <button class="nav-back-btn" id="btn-nav-back">‹ Back</button>
+            <div class="subscreen-nav-title">Search Scenario</div>
+            <button class="nav-done-btn" id="btn-nav-done">Done</button>
+          </div>
+          <div class="subscreen-lead">
+            <div class="subscreen-heading">Burials &amp; Rescue Team</div>
+            <div class="subscreen-sub">Practice single or multi-burial marking alongside companion searchers running parallel strip lanes.</div>
+          </div>
+
+          <div class="cockpit-section-label">Buried Transmitters</div>
+          <div class="scenario-pill-grid">
+            ${([1, 2, 3] as BurialCount[])
+              .map(
+                (n) => `
+              <button class="scenario-choice-card ${bCount === n ? 'selected' : ''}" data-burials="${n}">
+                <div class="scenario-choice-num">${n}</div>
+                <div class="scenario-choice-label">${n === 1 ? 'Single Burial' : `${n} Burials`}</div>
+                <div class="scenario-choice-sub">${n === 1 ? 'Classic 1-victim search' : 'Probe & Mark each victim'}</div>
+              </button>`
+              )
+              .join('')}
+          </div>
+
+          <div class="cockpit-section-label">Searchers on Debris</div>
+          <div class="scenario-pill-grid">
+            ${([1, 2, 3] as SearcherCount[])
+              .map(
+                (n) => `
+              <button class="scenario-choice-card ${sCount === n ? 'selected' : ''}" data-searchers="${n}">
+                <div class="scenario-choice-num">${n}</div>
+                <div class="scenario-choice-label">${n === 1 ? 'Solo' : `${n} Searchers`}</div>
+                <div class="scenario-choice-sub">${n === 1 ? 'Just you on the slope' : `You + ${n - 1} AI lane ${n - 1 === 1 ? 'partner' : 'partners'}`}</div>
+              </button>`
+              )
+              .join('')}
+          </div>
+
+          <div class="scenario-tip-box">
+            <strong>Tip:</strong> In multi-burial drills, probing marks the closest victim and switches your beacon to the next unmarked transmitter. Companion searchers run parallel strip lanes and call out signal hits.
+          </div>
+
+          <div class="subscreen-footer">
+            <button class="primary-btn cockpit-cta" id="btn-scenario-confirm">USE ${bCount} ${bCount === 1 ? 'BURIAL' : 'BURIALS'} • ${sCount === 1 ? 'SOLO' : `${sCount} SEARCHERS`}</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    bindBackToHome();
+    document.getElementById('btn-scenario-confirm')?.addEventListener('click', closeSetupSubscreen);
+    appEl.querySelectorAll<HTMLButtonElement>('[data-burials]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.scenario.burialCount = Number(btn.dataset.burials) as BurialCount;
+        state.setupSlideDir = 'none';
+        savePrefs();
+        render();
+      });
+    });
+    appEl.querySelectorAll<HTMLButtonElement>('[data-searchers]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.scenario.searcherCount = Number(btn.dataset.searchers) as SearcherCount;
+        state.setupSlideDir = 'none';
+        savePrefs();
+        render();
+      });
+    });
+    return;
+  }
+
+  const scenarioSummary = `${state.scenario.burialCount} ${state.scenario.burialCount === 1 ? 'Burial' : 'Burials'} • ${state.scenario.searcherCount === 1 ? 'Solo' : `${state.scenario.searcherCount} Searchers`}`;
+  const recMode = getSpaceRecommendedMode(activeSpace);
+  const showModeRecCallout =
+    (recMode === 'joystick' && effectiveMode === 'arcore') ||
+    (recMode === 'arcore' && effectiveMode === 'simulated' && nativeOk);
+
   appEl.innerHTML = `
     <div class="setup-screen cockpit-screen ${slideClass}">
       <div class="cockpit-inner">
@@ -835,11 +1053,9 @@ function renderSetup(): void {
               <div class="hero-model-name">${activeModel.name}</div>
               <div class="hero-space-line">${spaceCompact}</div>
               <div class="hero-badges">
+                <span class="kit-badge">${scenarioSummary}</span>
                 <span class="kit-badge ${state.easyMode ? 'kit-badge-orange' : ''}">
-                  ${state.easyMode ? 'RF Easy On' : 'RF Off'}
-                </span>
-                <span class="kit-badge ${state.cameraPassthrough ? 'kit-badge-blue' : ''}">
-                  ${state.cameraPassthrough ? 'Cam On' : 'Solid BG'}
+                  ${state.easyMode ? 'Training RF On' : 'Regular Mode'}
                 </span>
               </div>
             </div>
@@ -852,7 +1068,15 @@ function renderSetup(): void {
           <button class="cockpit-row-btn" id="btn-open-space">
             <div class="cockpit-row-text">
               <div class="cockpit-row-title">Open Space — ${spaceTitle}</div>
-              <div class="cockpit-row-sub">${activeSpace.fidelity} • Min ${activeSpace.minSpawnDistanceM}m • Range ${activeSpace.signalRangeM}m</div>
+              <div class="cockpit-row-sub">${activeSpace.fidelity} • ${recMode === 'joystick' ? 'Best: Joystick' : recMode === 'arcore' ? 'Best: ARCore' : 'ARCore or Joystick'}</div>
+            </div>
+            <span class="cockpit-row-chev" aria-hidden="true">›</span>
+          </button>
+
+          <button class="cockpit-row-btn" id="btn-open-scenario">
+            <div class="cockpit-row-text">
+              <div class="cockpit-row-title">Scenario — ${scenarioSummary}</div>
+              <div class="cockpit-row-sub">${state.scenario.burialCount > 1 ? 'Multi-burial probe & mark' : 'Single burial'} • ${state.scenario.searcherCount > 1 ? `${state.scenario.searcherCount - 1} AI strip ${state.scenario.searcherCount - 1 === 1 ? 'partner' : 'partners'}` : 'Solo search'}</div>
             </div>
             <span class="cockpit-row-chev" aria-hidden="true">›</span>
           </button>
@@ -878,15 +1102,26 @@ function renderSetup(): void {
             Mode: ${effectiveMode === 'arcore' ? 'ARCore' : 'Joystick'}
           </button>
         </div>
-        <div class="mode-hint-line">
-          ${
-            effectiveMode === 'arcore'
-              ? '<strong>ARCore:</strong> walk outdoors with camera tracking. Tap Mode to switch to Joystick when you have no room to walk.'
-              : nativeOk
-                ? '<strong>Joystick:</strong> practice anywhere on your phone with no walking space needed. Tap Mode to switch to ARCore.'
-                : '<strong>Joystick:</strong> practice anywhere with the on-screen thumbstick when you have no room to walk.'
-          }
-        </div>
+        ${
+          showModeRecCallout
+            ? `<div class="mode-rec-banner">
+                <span>${
+                  recMode === 'joystick'
+                    ? `<strong>Joystick recommended</strong> for ${activeSpace.widthM}×${activeSpace.lengthM}m strips — much easier to cover large debris fields.`
+                    : `<strong>ARCore walk recommended</strong> for compact ${activeSpace.widthM}×${activeSpace.lengthM}m spaces.`
+                }</span>
+                <button class="mode-rec-switch-btn" id="btn-apply-rec-mode">Use ${recMode === 'joystick' ? 'Joystick' : 'ARCore'}</button>
+              </div>`
+            : `<div class="mode-hint-line">
+                ${
+                  recMode === 'joystick'
+                    ? '<strong>Joystick recommended:</strong> ideal for large 50m–200m strip searches without needing an open avalanche slope.'
+                    : effectiveMode === 'arcore'
+                      ? '<strong>ARCore:</strong> walk outdoors with camera tracking. Tap Mode to switch to Joystick when you have no room to walk.'
+                      : '<strong>Joystick:</strong> practice anywhere with the on-screen thumbstick + precision Bracket Search pad.'
+                }
+              </div>`
+        }
 
         <button class="cockpit-stats-bar" id="btn-open-stats">
           <span class="stats-last">${statsBarLeft}</span>
@@ -904,8 +1139,19 @@ function renderSetup(): void {
     openSetupSubscreen('space');
   });
 
+  document.getElementById('btn-open-scenario')?.addEventListener('click', () => {
+    openSetupSubscreen('scenario');
+  });
+
   document.getElementById('btn-open-beacon')?.addEventListener('click', () => {
     openSetupSubscreen('beacon');
+  });
+
+  document.getElementById('btn-apply-rec-mode')?.addEventListener('click', () => {
+    if (!nativeOk) return;
+    state.preferredMode = recMode === 'joystick' ? 'simulated' : 'arcore';
+    savePrefs();
+    render();
   });
 
   document.getElementById('btn-open-stats')?.addEventListener('click', () => {
@@ -1001,7 +1247,32 @@ function showRfConfirmModal(inDrill: boolean, onConfirm: () => void): void {
 }
 
 function renderJoystickHTML(prefix: string): string {
-  const isLow = tracker.isSimLowHeight();
+  const isBracket = tracker.isSimBracketMode();
+  if (isBracket) {
+    const lowStr = lowestReadingM !== null ? `${lowestReadingM.toFixed(1)}m` : '--.-m';
+    return `
+      <div class="bracket-dock" id="${prefix}-bracket-dock" aria-label="Precision bracket search controls">
+        <div class="bracket-head">
+          <span class="bracket-badge">BRACKET SEARCH • HEADING LOCKED</span>
+          <div class="bracket-low-group">
+            <span class="bracket-low-pill">LOW <strong id="bracket-low-val">${lowStr}</strong></span>
+            <button class="bracket-mini-btn" id="${prefix}-bracket-reset-low">Reset</button>
+            <button class="bracket-exit-btn" id="${prefix}-sim-bracket">Exit</button>
+          </div>
+        </div>
+        <div class="bracket-grid" role="group" aria-label="Precision bracket search grid">
+          <button class="bracket-step-btn bracket-up" data-bstep="0,1" aria-label="Step forward 15cm">▲<span>+15cm</span></button>
+          <button class="bracket-step-btn bracket-left" data-bstep="-1,0" aria-label="Step left 15cm">◀<span>15cm</span></button>
+          <div class="bracket-center">
+            <span>TAP STEP</span>
+            <small>HOLD GLIDE</small>
+          </div>
+          <button class="bracket-step-btn bracket-right" data-bstep="1,0" aria-label="Step right 15cm">▶<span>15cm</span></button>
+          <button class="bracket-step-btn bracket-down" data-bstep="0,-1" aria-label="Step back 15cm">▼<span>-15cm</span></button>
+        </div>
+      </div>`;
+  }
+
   return `
     <div class="joystick-dock" aria-label="On-screen movement and camera controls">
       <div class="joy-pad" id="${prefix}-joy-pad" role="slider" aria-label="Walk and strafe joystick">
@@ -1018,8 +1289,8 @@ function renderJoystickHTML(prefix: string): string {
           <span class="look-dir look-right" aria-hidden="true">↻</span>
           <div class="look-knob" id="${prefix}-look-knob"></div>
         </div>
-        <button class="joy-height-btn ${isLow ? 'active' : ''}" id="${prefix}-sim-low">
-          ${isLow ? 'Stand Up' : 'Crouch Low'}
+        <button class="joy-height-btn" id="${prefix}-sim-bracket">
+          Bracket Search
         </button>
       </div>
     </div>`;
@@ -1027,6 +1298,63 @@ function renderJoystickHTML(prefix: string): string {
 
 function bindJoystick(prefix: string): void {
   tracker.setSimInput(0, 0, 0);
+
+  const bracketBtn = document.getElementById(`${prefix}-sim-bracket`);
+  bracketBtn?.addEventListener('click', () => {
+    tracker.toggleSimBracketMode();
+    render();
+  });
+
+  const resetLowBtn = document.getElementById(`${prefix}-bracket-reset-low`);
+  resetLowBtn?.addEventListener('click', () => {
+    lowestReadingM = null;
+    session?.resetLowestReading();
+    updateSearchHudInPlace();
+  });
+
+  const bracketDock = document.getElementById(`${prefix}-bracket-dock`);
+  if (bracketDock) {
+    bracketDock.querySelectorAll<HTMLButtonElement>('[data-bstep]').forEach((btn) => {
+      const [rightSign, fwdSign] = (btn.dataset.bstep || '0,0').split(',').map(Number);
+      let holdTimer: number | null = null;
+      let isHolding = false;
+
+      const endPress = (applyTapStep: boolean) => {
+        if (holdTimer !== null) {
+          window.clearTimeout(holdTimer);
+          holdTimer = null;
+        }
+        btn.classList.remove('active');
+        if (isHolding) {
+          isHolding = false;
+          tracker.setSimMove(0, 0);
+        } else if (applyTapStep) {
+          // Crisp 0.15 m micro-step along locked heading axis
+          tracker.bracketStep(fwdSign * 0.15, rightSign * 0.15);
+        }
+      };
+
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        btn.setPointerCapture(e.pointerId);
+        btn.classList.add('active');
+        isHolding = false;
+        holdTimer = window.setTimeout(() => {
+          isHolding = true;
+          tracker.setSimMove(fwdSign, rightSign);
+        }, 170);
+      });
+
+      btn.addEventListener('pointerup', (e) => {
+        e.preventDefault();
+        endPress(true);
+      });
+      btn.addEventListener('pointercancel', () => endPress(false));
+      btn.addEventListener('lostpointercapture', () => endPress(false));
+    });
+    return;
+  }
+
   const pad = document.getElementById(`${prefix}-joy-pad`);
   const knob = document.getElementById(`${prefix}-joy-knob`);
   const lookPad = document.getElementById(`${prefix}-look-pad`);
@@ -1148,13 +1476,6 @@ function bindJoystick(prefix: string): void {
       resetLook();
     });
   }
-
-  const lowBtn = document.getElementById(`${prefix}-sim-low`);
-  lowBtn?.addEventListener('click', () => {
-    const isLow = tracker.toggleSimLowHeight();
-    lowBtn.classList.toggle('active', isLow);
-    lowBtn.textContent = isLow ? 'Stand Up' : 'Crouch Low';
-  });
 }
 
 function renderSearching(): void {
@@ -1187,9 +1508,14 @@ function renderSearching(): void {
         </div>
       </div>
 
+      <div class="hud-banners">
+        <div id="hud-companion-banner" class="hud-banner companion-banner hidden"></div>
+        <div id="hud-mark-banner" class="hud-banner mark-banner hidden"></div>
+      </div>
+
       <div class="beacon-stage ${state.cameraPassthrough && state.activeMode === 'arcore' ? 'translucent' : ''} ${state.easyMode ? 'easy-docked' : ''}">
         <div id="beacon-face-host">
-          ${renderBeaconFace(state.selectedModel, initialReading, lowestReadingM)}
+          ${renderBeaconFace(state.selectedModel, initialReading, lowestReadingM, session?.getMultiInfo())}
         </div>
       </div>
 
@@ -1327,6 +1653,21 @@ function renderResult(): void {
           </div>`
         }
 
+        ${
+          r.burialProbes && r.burialProbes.length > 1
+            ? `<div class="multi-probe-list">
+                ${r.burialProbes
+                  .map(
+                    (bp) => `<div class="multi-probe-row">
+                      <span>Burial #${bp.transmitterIndex + 1}</span>
+                      <strong>${bp.horizontalErrorM.toFixed(2)} m off</strong>
+                    </div>`
+                  )
+                  .join('')}
+              </div>`
+            : ''
+        }
+
         <div class="result-actions">
           <button class="secondary-btn" id="btn-setup">Change Setup</button>
           <button class="primary-btn" style="padding:12px 14px;font-size:14px" id="btn-again">New Spawn</button>
@@ -1388,12 +1729,8 @@ window.addEventListener('keydown', (e) => {
   }
   if (state.screen === 'searching' && state.activeMode === 'simulated' && e.code === 'KeyC') {
     if (e.repeat) return;
-    const isLow = tracker.toggleSimLowHeight();
-    const lowBtn = document.getElementById('search-sim-low');
-    if (lowBtn) {
-      lowBtn.classList.toggle('active', isLow);
-      lowBtn.textContent = isLow ? 'Stand Up' : 'Crouch Low';
-    }
+    tracker.toggleSimBracketMode();
+    render();
     return;
   }
   if (e.repeat) return;

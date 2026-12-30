@@ -28,12 +28,21 @@ export function renderDebriefRadarSVG(
     };
   };
 
-  // Compute bounding box including area, breadcrumbs, probe, and transmitter
+  // Compute bounding box including area, breadcrumbs, all probes, transmitters, and companion trails
+  const allTx = result.allTransmitters && result.allTransmitters.length > 0
+    ? result.allTransmitters
+    : [result.transmitter];
+  const allProbes = result.burialProbes && result.burialProbes.length > 0
+    ? result.burialProbes
+    : null;
+  const companions = result.companions ?? [];
+
   const pts = [
     ...area.corners.map(toLocal),
     ...result.breadcrumbs.map(toLocal),
-    toLocal(result.probePosition),
-    toLocal(result.transmitter.surfacePosition),
+    ...companions.flatMap((c) => c.breadcrumbs.map(toLocal)),
+    ...allTx.map((t) => toLocal(t.surfacePosition)),
+    ...(allProbes ? allProbes.map((p) => toLocal(p.probePosition)) : [toLocal(result.probePosition)]),
   ];
 
   let minR = Infinity;
@@ -66,10 +75,20 @@ export function renderDebriefRadarSVG(
   const cornersSvg = area.corners.map(map).map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
   const trailSvg = result.breadcrumbs.map(map).map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
   const startPt = map(area.origin);
-  const probePt = map(result.probePosition);
-  const txPt = map(result.transmitter.surfacePosition);
   const strikeR = Math.max(4, 0.5 * scale);
   const closeR = Math.max(8, 1.0 * scale);
+
+  const companionTrailsSvg = companions
+    .map((c) => {
+      if (c.breadcrumbs.length < 2) return '';
+      const ptsStr = c.breadcrumbs.map(map).map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+      const endPt = map(c.position);
+      return `
+        <polyline points="${ptsStr}" fill="none" stroke="#0d9488" stroke-width="1.8" stroke-dasharray="4 3" opacity="0.82"/>
+        <circle cx="${endPt.x.toFixed(1)}" cy="${endPt.y.toFixed(1)}" r="4.5" fill="#0d9488" stroke="#ffffff" stroke-width="1.4"/>
+      `;
+    })
+    .join('');
 
   let fieldLoopsSvg = '';
   if (showRfField) {
@@ -90,6 +109,32 @@ export function renderDebriefRadarSVG(
       .join('');
   }
 
+  const burialsAndProbesSvg = allProbes
+    ? allProbes
+        .map((rec) => {
+          const txPt = map(rec.transmitter.surfacePosition);
+          const probePt = map(rec.probePosition);
+          return `
+            <circle cx="${txPt.x.toFixed(1)}" cy="${txPt.y.toFixed(1)}" r="${closeR.toFixed(1)}" fill="none" stroke="rgba(180,83,9,0.55)" stroke-width="1.2" stroke-dasharray="3 3"/>
+            <circle cx="${txPt.x.toFixed(1)}" cy="${txPt.y.toFixed(1)}" r="${strikeR.toFixed(1)}" fill="rgba(22,163,74,0.2)" stroke="#15803d" stroke-width="1.5"/>
+            <line x1="${probePt.x.toFixed(1)}" y1="${probePt.y.toFixed(1)}" x2="${txPt.x.toFixed(1)}" y2="${txPt.y.toFixed(1)}" stroke="#b45309" stroke-width="2" stroke-dasharray="4 3"/>
+            <circle cx="${txPt.x.toFixed(1)}" cy="${txPt.y.toFixed(1)}" r="5.5" fill="#ea580c" stroke="#0f172a" stroke-width="1.6"/>
+            <circle cx="${probePt.x.toFixed(1)}" cy="${probePt.y.toFixed(1)}" r="5" fill="#0284c7" stroke="#0f172a" stroke-width="1.6"/>
+          `;
+        })
+        .join('')
+    : (() => {
+        const txPt = map(result.transmitter.surfacePosition);
+        const probePt = map(result.probePosition);
+        return `
+          <circle cx="${txPt.x.toFixed(1)}" cy="${txPt.y.toFixed(1)}" r="${closeR.toFixed(1)}" fill="none" stroke="rgba(180,83,9,0.55)" stroke-width="1.3" stroke-dasharray="3 3"/>
+          <circle cx="${txPt.x.toFixed(1)}" cy="${txPt.y.toFixed(1)}" r="${strikeR.toFixed(1)}" fill="rgba(22,163,74,0.2)" stroke="#15803d" stroke-width="1.6"/>
+          <line x1="${probePt.x.toFixed(1)}" y1="${probePt.y.toFixed(1)}" x2="${txPt.x.toFixed(1)}" y2="${txPt.y.toFixed(1)}" stroke="#b45309" stroke-width="2.2" stroke-dasharray="4 3"/>
+          <circle cx="${txPt.x.toFixed(1)}" cy="${txPt.y.toFixed(1)}" r="6" fill="#ea580c" stroke="#0f172a" stroke-width="1.8"/>
+          <circle cx="${probePt.x.toFixed(1)}" cy="${probePt.y.toFixed(1)}" r="5.5" fill="#0284c7" stroke="#0f172a" stroke-width="1.8"/>
+        `;
+      })();
+
   return `
     <svg viewBox="0 0 ${size} ${size}" class="radar-svg" role="img" aria-label="Top-down search debrief map">
       <defs>
@@ -101,13 +146,10 @@ export function renderDebriefRadarSVG(
       <g clip-path="url(#radar-clip)">
         <polygon points="${cornersSvg}" fill="rgba(2,132,199,0.08)" stroke="rgba(2,132,199,0.75)" stroke-width="1.6" stroke-dasharray="5 4"/>
         ${fieldLoopsSvg}
-        <circle cx="${txPt.x.toFixed(1)}" cy="${txPt.y.toFixed(1)}" r="${closeR.toFixed(1)}" fill="none" stroke="rgba(180,83,9,0.55)" stroke-width="1.3" stroke-dasharray="3 3"/>
-        <circle cx="${txPt.x.toFixed(1)}" cy="${txPt.y.toFixed(1)}" r="${strikeR.toFixed(1)}" fill="rgba(22,163,74,0.2)" stroke="#15803d" stroke-width="1.6"/>
+        ${companionTrailsSvg}
         <polyline points="${trailSvg}" fill="none" stroke="#1d4ed8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
-        <line x1="${probePt.x.toFixed(1)}" y1="${probePt.y.toFixed(1)}" x2="${txPt.x.toFixed(1)}" y2="${txPt.y.toFixed(1)}" stroke="#b45309" stroke-width="2.2" stroke-dasharray="4 3"/>
         <circle cx="${startPt.x.toFixed(1)}" cy="${startPt.y.toFixed(1)}" r="4.5" fill="#475569"/>
-        <circle cx="${txPt.x.toFixed(1)}" cy="${txPt.y.toFixed(1)}" r="6" fill="#ea580c" stroke="#0f172a" stroke-width="1.8"/>
-        <circle cx="${probePt.x.toFixed(1)}" cy="${probePt.y.toFixed(1)}" r="5.5" fill="#0284c7" stroke="#0f172a" stroke-width="1.8"/>
+        ${burialsAndProbesSvg}
       </g>
     </svg>`;
 }

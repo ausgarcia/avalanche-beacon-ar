@@ -307,4 +307,113 @@ describe('session spawning and probing', () => {
     expect(summary.bestStrikeStreak).toBe(2);
     expect(summary.currentStrikeStreak).toBe(0);
   });
+
+  it('provides 50m/100m/200m strip presets with ARCore vs Joystick mode recommendations', () => {
+    expect(SPACE_PRESETS.fine.recommendedMode).toBe('arcore');
+    expect(SPACE_PRESETS.coarse_fine.recommendedMode).toBe('arcore');
+    expect(SPACE_PRESETS.full.recommendedMode).toBe('either');
+    expect(SPACE_PRESETS.strip_50.lengthM).toBeGreaterThanOrEqual(50);
+    expect(SPACE_PRESETS.strip_50.recommendedMode).toBe('joystick');
+    expect(SPACE_PRESETS.strip_100.lengthM).toBe(100);
+    expect(SPACE_PRESETS.strip_100.recommendedMode).toBe('joystick');
+    expect(SPACE_PRESETS.strip_200.lengthM).toBe(200);
+    expect(SPACE_PRESETS.strip_200.recommendedMode).toBe('joystick');
+  });
+
+  it('supports multi-burial probe-and-mark flow and companion searchers', () => {
+    const start = makePose(0, 1.2, 0, 0, 0);
+    const session = new SearchSession(
+      start,
+      SPACE_PRESETS.strip_50,
+      Math.random,
+      1000,
+      { burialCount: 2, searcherCount: 3 }
+    );
+    expect(session.transmitters).toHaveLength(2);
+    expect(session.getCompanions()).toHaveLength(2);
+    expect(session.getMultiInfo()).toEqual({ total: 2, unmarked: 2, marked: 0 });
+
+    // Step companions forward and confirm they advance along strip lanes
+    session.stepCompanions(1.0, 2000);
+    const c0 = session.getCompanions()[0];
+    expect(c0.breadcrumbs.length).toBeGreaterThanOrEqual(1);
+
+    // Probe & mark first burial
+    const tx0 = session.transmitters[0].surfacePosition;
+    const firstOutcome = session.probeOrMark(makePose(tx0.x + 0.2, 1.2, tx0.z, 0, 0), 5000);
+    expect(firstOutcome.finished).toBe(false);
+    if (!firstOutcome.finished) {
+      expect(firstOutcome.remaining).toBe(1);
+    }
+    expect(session.getMultiInfo()).toEqual({ total: 2, unmarked: 1, marked: 1 });
+
+    // Probe final burial
+    const tx1 = session.transmitters[1].surfacePosition;
+    const finalOutcome = session.probeOrMark(makePose(tx1.x + 0.4, 1.2, tx1.z, 0, 0), 10000);
+    expect(finalOutcome.finished).toBe(true);
+    if (finalOutcome.finished) {
+      expect(finalOutcome.result.burialProbes).toHaveLength(2);
+      expect(finalOutcome.result.horizontalErrorM).toBeCloseTo(0.3, 2);
+    }
+  });
+
+  it('blanks Regular mode readings when stationary and refreshes on active flux movement', () => {
+    const start = makePose(0, 1.2, 0, 0, 0);
+    const session = new SearchSession(start, SPACE_PRESETS.fine, () => 0.5, 1000);
+    const sample = {
+      hasSignal: true,
+      displayDistanceM: 3.4,
+      trueSlantDistanceM: 3.5,
+      trueHorizontalDistanceM: 3.3,
+      fluxBearingRad: 0.1,
+      isUTurn: false,
+      isFineSearch: false,
+      signalStrength: 0.7,
+      beepIntervalMs: 380,
+    };
+
+    // Standing still at start: no flux change -> blanked
+    const still0 = session.applyMotionGate(start, sample, 1200);
+    expect(still0.hasSignal).toBe(false);
+    expect(still0.isStationary).toBe(true);
+    expect(still0.displayDistanceM).toBeNull();
+
+    // Active movement -> shows live reading
+    const moved = makePose(0, 1.2, -0.25, 0, 0);
+    const movingRes = session.applyMotionGate(moved, sample, 1500);
+    expect(movingRes.hasSignal).toBe(true);
+    expect(movingRes.displayDistanceM).toBe(3.4);
+
+    // Still within 1.4s pulse hold window -> still visible
+    const heldRes = session.applyMotionGate(moved, sample, 2500);
+    expect(heldRes.hasSignal).toBe(true);
+
+    // Stationary past hold window -> blanks again
+    const expiredRes = session.applyMotionGate(moved, sample, 3500);
+    expect(expiredRes.hasSignal).toBe(false);
+    expect(expiredRes.isStationary).toBe(true);
+  });
+
+  it('keeps all BCA Tracker 4 directional LEDs off during fine/bracket search', () => {
+    const fineReading = {
+      hasSignal: true,
+      displayDistanceM: 1.3,
+      trueSlantDistanceM: 1.4,
+      trueHorizontalDistanceM: 1.2,
+      fluxBearingRad: 2.8,
+      isUTurn: true,
+      isFineSearch: true,
+      signalStrength: 0.92,
+      beepIntervalMs: 140,
+    };
+    const html = renderBeaconFace('tracker4', fineReading, 1.2);
+    expect(html).not.toMatch(/t4-led[^"]* on/);
+    expect(html).toContain('FINE SEARCH — BRACKET');
+
+    // In coarse U-turn, never lights both far-l and far-r simultaneously
+    const coarseUTurn = { ...fineReading, displayDistanceM: 6.5, isFineSearch: false };
+    const coarseHtml = renderBeaconFace('tracker4', coarseUTurn, 6.5);
+    const onCount = (coarseHtml.match(/t4-led[^"]* on/g) || []).length;
+    expect(onCount).toBe(1);
+  });
 });
