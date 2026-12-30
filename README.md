@@ -7,11 +7,11 @@
   <img src="docs/store/feature-graphic.png" alt="BeaconAR — Solo AR avalanche beacon search trainer" width="100%" />
 </p>
 
-Solo augmented-reality avalanche beacon search trainer for Android (ARCore 6DoF) with a browser-based Virtual Walk simulator and 457 kHz magnetic dipole physics.
+Solo augmented-reality avalanche beacon search trainer for Android (ARCore 6DoF, portrait-locked) with an on-screen Joystick mode for no-space practice and 457 kHz magnetic dipole physics.
 
-[![Prerelease](https://img.shields.io/github/v/release/ausgarcia/avalanche-beacon-ar?include_prereleases&label=prerelease)](https://github.com/ausgarcia/avalanche-beacon-ar/releases)
+[![Release](https://img.shields.io/github/v/release/ausgarcia/avalanche-beacon-ar?label=release)](https://github.com/ausgarcia/avalanche-beacon-ar/releases/latest)
 
-[Releases & Android APK](https://github.com/ausgarcia/avalanche-beacon-ar/releases)
+[Releases & Android APK](https://github.com/ausgarcia/avalanche-beacon-ar/releases/latest)
 
 ## Google Play Store Showcase
 
@@ -28,22 +28,23 @@ Solo augmented-reality avalanche beacon search trainer for Android (ARCore 6DoF)
   <img src="docs/screenshots/desktop.png" alt="BeaconAR desktop Virtual Walk search screen" width="760" />
 </p>
 
-## Features in Release
+## Features in Release (`v0.1.0`)
 
-No stable release has been published yet. All builds so far are prereleases.
+Included in the [`v0.1.0`](https://github.com/ausgarcia/avalanche-beacon-ar/releases/tag/v0.1.0) Android APK:
 
-## Features in Prerelease (`v0.1.0-alpha.1`)
-
-Included in the latest [`v0.1.0-alpha.1`](https://github.com/ausgarcia/avalanche-beacon-ar/releases/tag/v0.1.0-alpha.1) Android APK:
-
-- **ARCore 6DoF Tracking + Virtual Walk Fallback**: Live camera background and real-world 6DoF floor tracking on ARCore-capable Android devices, with a touch/keyboard (`WASD` / arrow keys) Virtual Walk simulator on web or unsupported devices.
-- **Open-Space Presets & Custom Dimensions**: Small Space / Fine Search (`5 × 5 m`), Medium Space / Coarse → Fine (`15 × 15 m`), Large Field / Full Search (`40 × 40 m`), plus Custom Space width, length, minimum spawn distance (auto-clamped to fit), and signal range sliders.
-- **9 Beacon Models Across 6 Brands (Brand → Model Selector)**: Mammut (Barryvox, Barryvox S2), BCA (Tracker 4), Black Diamond / Pieps (Recon X, Pieps Pro IPS / Guide BT), Ortovox (Diract Voice, 3+), Arva (Neo BT Pro), and Classic Analog (F1 with steady 1 Hz pulse, 3D single-antenna sweep loudness, 5-LED bar, and attenuator stages).
+- **Quick-Launch Cockpit & Visual Slide-Over Pickers**: Zero-scroll mobile start screen showing your active kit with a live mini beacon preview, horizontal slide-over Open Space field-diagram tiles (`5×5m`, `15×15m`, `40×40m`, and Custom), and brand-filtered Beacon visual preview cards.
+- **ARCore 6DoF + Joystick Mode (No-Space Practice)**: Walk outdoors with live ARCore 6DoF floor tracking on supported Android phones, or switch to **Joystick** mode with an on-screen analog thumbstick (`▲/▼` walk, `↺/↻` turn, plus `Crouch Low` / `Stand Up`) to practice anywhere with no room to walk — portrait-locked on Android.
+- **Official Stats (Easy Mode Excluded)**: Persisted slide-over stats dashboard tracking Best Probe, Average Probe, Strike Rate (`≤ 0.5 m`), Hit Rate (`≤ 1.0 m`), Avg Search Time, Fastest Strike Time, Total Practice Time, streaks, and recent drills — excluding any run where Easy Mode (`RF Field`) was active.
+- **9 Beacon Models Across 6 Brands**: Mammut (Barryvox, Barryvox S2), BCA (Tracker 4), Black Diamond / Pieps (Recon X, Pieps Pro IPS / Guide BT), Ortovox (Diract Voice, 3+), Arva (Neo BT Pro), and Classic Analog (F1 with steady 1 Hz pulse, 3D single-antenna sweep loudness, 5-LED bar, and attenuator stages).
 - **457 kHz Magnetic Dipole Simulation & Audio**: 3D dipole flux-line math (curved flux paths, U-turn detection, fine-search arrow hideout, burial depth) paired with model-specific Web Audio beeps and Diract voice cues.
-- **Easy Mode (AR RF Field) & End-of-Search Dipole Reveal**: Progressively draws curved 457 kHz flux-line ribbons and arrowheads in AR as you walk, then reveals the full 3D dipole loops and top-down debrief radar after probing.
-- **High-Contrast Outdoor Light UI & Camera Pass-Through Toggle**: Sunlight-readable UI with a `Camera Pass-Through` toggle (`On / Off` on Setup and `Cam On / Cam Off` in the search HUD) to switch between live ARCore camera and a solid snow-day backdrop.
-- **Start Probing, Low/Stand Height Toggle & Collapsible Debrief**: Probe guess workflow (`Space` or button) graded as Probe Strike (`≤ 0.5 m`), Spiral Hit (`≤ 1.0 m`), or Miss (`> 1.0 m`), crouch toggle (`Low`/`Stand` or `C` key) for fine-search bracketing, and collapsible `Inspect AR` / `Show Summary` debrief card.
+- **Easy Mode (AR RF Field) & End-of-Search Dipole Reveal**: Progressively draws curved 457 kHz flux-line ribbons and arrowheads in AR as you move, then reveals the full 3D dipole loops and top-down debrief radar after probing.
+- **High-Contrast Outdoor Light UI & Camera Pass-Through Toggle**: Sunlight-readable UI with `Cam On / Cam Off` to switch between live ARCore camera pass-through and a solid snow-day backdrop.
+- **Start Probing & Collapsible AR Debrief**: Graded Probe Strike (`≤ 0.5 m`), Spiral Hit (`≤ 1.0 m`), or Miss (`> 1.0 m`) with collapsible `Inspect AR` / `Show Summary` debrief.
 - **Android Adaptive App Icon**: Custom B3a-1 BeaconAR adaptive launcher icon across all Android `mipmap-*dpi` densities and web favicon.
+
+## Features in Prerelease
+
+All current features are promoted into the [`v0.1.0`](https://github.com/ausgarcia/avalanche-beacon-ar/releases/tag/v0.1.0) release.
 
 ## Tech Stack
 
