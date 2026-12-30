@@ -815,7 +815,7 @@ function renderSetup(): void {
       <div class="cockpit-inner">
         <div class="app-header cockpit-header">
           <div class="brand-lockup">
-            <img src="/favicon.svg" alt="BeaconAR" class="app-logo" />
+            <img src="./favicon.svg" alt="BeaconAR" class="app-logo" />
             <h1 class="app-title">Beacon<span>AR</span></h1>
           </div>
           <span class="tracking-badge ${nativeOk ? 'ready' : 'sim'}">
