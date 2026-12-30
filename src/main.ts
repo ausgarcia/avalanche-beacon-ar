@@ -104,6 +104,9 @@ function loadSavedPrefs(): void {
     }
     if (typeof p.cameraPassthrough === 'boolean') state.cameraPassthrough = p.cameraPassthrough;
     if (typeof p.easyMode === 'boolean') state.easyMode = p.easyMode;
+    if (p.preferredMode === 'arcore' || p.preferredMode === 'simulated') {
+      state.preferredMode = p.preferredMode;
+    }
     if (p.customConfig && typeof p.customConfig === 'object') {
       const c = p.customConfig as Partial<SpaceConfig>;
       if (typeof c.widthM === 'number') state.customConfig.widthM = Math.max(3, Math.min(60, c.widthM));
@@ -128,6 +131,7 @@ function savePrefs(): void {
         selectedModel: state.selectedModel,
         cameraPassthrough: state.cameraPassthrough,
         easyMode: state.easyMode,
+        preferredMode: state.preferredMode,
         customConfig: state.customConfig,
       })
     );
@@ -320,7 +324,7 @@ function updateSearchHudInPlace(): void {
         ? isOk
           ? 'ARCore 6DoF'
           : 'Scanning floor…'
-        : 'Virtual Walk';
+        : 'Joystick';
   }
   if (probeBtn) {
     const canProbe = Boolean(session && isPoseTracked(latestPose));
@@ -786,7 +790,7 @@ function renderSetup(): void {
             <h1 class="app-title">Beacon<span>AR</span></h1>
           </div>
           <span class="tracking-badge ${nativeOk ? 'ready' : 'sim'}">
-            ${nativeOk ? 'ARCore Ready' : 'Sim Mode'}
+            ${nativeOk ? 'ARCore Ready' : 'Joystick Mode'}
           </span>
         </div>
 
@@ -841,9 +845,18 @@ function renderSetup(): void {
           <button class="quick-chip ${state.easyMode ? 'chip-orange' : ''}" id="btn-toggle-rf">
             RF Field: ${state.easyMode ? 'On' : 'Off'}
           </button>
-          <button class="quick-chip ${effectiveMode === 'arcore' ? 'chip-blue' : ''}" id="btn-toggle-mode" ${nativeOk ? '' : 'title="ARCore unavailable in browser — using Virtual Walk Sim"'}>
-            Mode: ${effectiveMode === 'arcore' ? 'ARCore' : 'Sim'}
+          <button class="quick-chip ${effectiveMode === 'arcore' ? 'chip-blue' : ''}" id="btn-toggle-mode" ${nativeOk ? '' : 'title="Practice anywhere with the on-screen joystick (ARCore unavailable here)"'}>
+            Mode: ${effectiveMode === 'arcore' ? 'ARCore' : 'Joystick'}
           </button>
+        </div>
+        <div class="mode-hint-line">
+          ${
+            effectiveMode === 'arcore'
+              ? '<strong>ARCore:</strong> walk outdoors with camera tracking. Tap Mode to switch to Joystick when you have no room to walk.'
+              : nativeOk
+                ? '<strong>Joystick:</strong> practice anywhere on your phone with no walking space needed. Tap Mode to switch to ARCore.'
+                : '<strong>Joystick:</strong> practice anywhere with the on-screen thumbstick when you have no room to walk.'
+          }
         </div>
 
         <button class="cockpit-stats-bar" id="btn-open-stats">
@@ -892,6 +905,97 @@ function renderSetup(): void {
   document.getElementById('btn-toggle-mode')?.addEventListener('click', () => {
     if (!nativeOk) return;
     state.preferredMode = state.preferredMode === 'arcore' ? 'simulated' : 'arcore';
+    savePrefs();
+    render();
+  });
+}
+
+function renderJoystickHTML(prefix: string): string {
+  const isLow = tracker.isSimLowHeight();
+  return `
+    <div class="joystick-dock" aria-label="On-screen joystick controls">
+      <div class="joy-pad" id="${prefix}-joy-pad" role="slider" aria-label="Walk and turn joystick">
+        <span class="joy-dir joy-up" aria-hidden="true">▲</span>
+        <span class="joy-dir joy-down" aria-hidden="true">▼</span>
+        <span class="joy-dir joy-left" aria-hidden="true">↺</span>
+        <span class="joy-dir joy-right" aria-hidden="true">↻</span>
+        <div class="joy-knob" id="${prefix}-joy-knob"></div>
+      </div>
+      <div class="joy-side">
+        <button class="joy-height-btn ${isLow ? 'active' : ''}" id="${prefix}-sim-low">
+          ${isLow ? 'Stand Up' : 'Crouch Low'}
+        </button>
+        <div class="joy-hint">Drag stick to walk &amp; turn</div>
+      </div>
+    </div>`;
+}
+
+function bindJoystick(prefix: string): void {
+  const pad = document.getElementById(`${prefix}-joy-pad`);
+  const knob = document.getElementById(`${prefix}-joy-knob`);
+  if (!pad || !knob) return;
+
+  let activePointerId: number | null = null;
+  const maxRadius = 36;
+  const deadzone = 0.12;
+
+  const updateFromClient = (clientX: number, clientY: number) => {
+    const rect = pad.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    let dx = clientX - cx;
+    let dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxRadius) {
+      dx = (dx / dist) * maxRadius;
+      dy = (dy / dist) * maxRadius;
+    }
+    knob.style.transform = `translate(${dx}px, ${dy}px)`;
+
+    const normX = dx / maxRadius;
+    const normY = dy / maxRadius;
+    const shape = (v: number): number => {
+      const a = Math.abs(v);
+      if (a < deadzone) return 0;
+      return Math.sign(v) * ((a - deadzone) / (1 - deadzone));
+    };
+    // Up (-Y) = walk forward (+1), Left (-X) = turn left (+1)
+    tracker.setSimInput(shape(-normY), 0, shape(-normX));
+  };
+
+  const resetStick = () => {
+    activePointerId = null;
+    pad.classList.remove('dragging');
+    knob.style.transform = 'translate(0px, 0px)';
+    tracker.setSimInput(0, 0, 0);
+  };
+
+  pad.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    activePointerId = e.pointerId;
+    pad.setPointerCapture(e.pointerId);
+    pad.classList.add('dragging');
+    updateFromClient(e.clientX, e.clientY);
+  });
+
+  pad.addEventListener('pointermove', (e) => {
+    if (activePointerId !== e.pointerId) return;
+    e.preventDefault();
+    updateFromClient(e.clientX, e.clientY);
+  });
+
+  pad.addEventListener('pointerup', (e) => {
+    if (activePointerId !== e.pointerId) return;
+    resetStick();
+  });
+
+  pad.addEventListener('pointercancel', (e) => {
+    if (activePointerId !== e.pointerId) return;
+    resetStick();
+  });
+
+  document.getElementById(`${prefix}-sim-low`)?.addEventListener('click', () => {
+    tracker.toggleSimLowHeight();
     render();
   });
 }
@@ -914,7 +1018,7 @@ function renderSearching(): void {
       <div class="hud-top">
         <div class="hud-pill">
           <span id="hud-track-dot" class="hud-dot"></span>
-          <span id="hud-track-label">${state.activeMode === 'arcore' ? 'ARCore 6DoF' : 'Virtual Walk'}</span>
+          <span id="hud-track-label">${state.activeMode === 'arcore' ? 'ARCore 6DoF' : 'Joystick'}</span>
           <span style="opacity:0.4">•</span>
           <span id="hud-timer">0:00</span>
         </div>
@@ -933,18 +1037,7 @@ function renderSearching(): void {
       </div>
 
       <div class="hud-bottom">
-        ${
-          state.activeMode === 'simulated'
-            ? `
-          <div class="sim-pad" aria-label="Virtual walk controls">
-            <button class="sim-btn" id="sim-left">↺ L</button>
-            <button class="sim-btn" id="sim-fwd">▲ Walk</button>
-            <button class="sim-btn" id="sim-back">▼ Back</button>
-            <button class="sim-btn" id="sim-right">R ↻</button>
-            <button class="sim-btn ${tracker.isSimLowHeight() ? 'active' : ''}" id="sim-low">${tracker.isSimLowHeight() ? 'Stand' : 'Low'}</button>
-          </div>`
-            : ''
-        }
+        ${state.activeMode === 'simulated' ? renderJoystickHTML('search') : ''}
         <button class="probe-btn" id="btn-probe">START PROBING (GUESS HERE)</button>
       </div>
     </div>
@@ -972,28 +1065,7 @@ function renderSearching(): void {
     triggerProbe();
   });
 
-  bindHoldButton('sim-fwd', 1, 0, 0);
-  bindHoldButton('sim-back', -1, 0, 0);
-  bindHoldButton('sim-left', 0, 0, 1);
-  bindHoldButton('sim-right', 0, 0, -1);
-  document.getElementById('sim-low')?.addEventListener('click', () => {
-    tracker.toggleSimLowHeight();
-    render();
-  });
-}
-
-function bindHoldButton(id: string, fwd: number, right: number, turn: number): void {
-  const el = document.getElementById(id);
-  if (!el) return;
-  const start = (e: Event) => {
-    e.preventDefault();
-    tracker.setSimInput(fwd, right, turn);
-  };
-  const stop = () => tracker.setSimInput(0, 0, 0);
-  el.addEventListener('pointerdown', start);
-  el.addEventListener('pointerup', stop);
-  el.addEventListener('pointercancel', stop);
-  el.addEventListener('pointerleave', stop);
+  bindJoystick('search');
 }
 
 function renderResult(): void {
@@ -1024,14 +1096,7 @@ function renderResult(): void {
 
       ${
         state.activeMode === 'simulated' && state.resultCollapsed
-          ? `
-        <div class="sim-pad" style="pointer-events:auto;margin-bottom:8px" aria-label="Virtual walk inspection controls">
-          <button class="sim-btn" id="res-sim-left">↺ L</button>
-          <button class="sim-btn" id="res-sim-fwd">▲ Walk</button>
-          <button class="sim-btn" id="res-sim-back">▼ Back</button>
-          <button class="sim-btn" id="res-sim-right">R ↻</button>
-          <button class="sim-btn ${tracker.isSimLowHeight() ? 'active' : ''}" id="res-sim-low">${tracker.isSimLowHeight() ? 'Stand' : 'Low'}</button>
-        </div>`
+          ? `<div style="pointer-events:auto;margin-bottom:8px">${renderJoystickHTML('res')}</div>`
           : ''
       }
 
@@ -1117,14 +1182,7 @@ function renderResult(): void {
     void startPractice();
   });
 
-  bindHoldButton('res-sim-fwd', 1, 0, 0);
-  bindHoldButton('res-sim-back', -1, 0, 0);
-  bindHoldButton('res-sim-left', 0, 0, 1);
-  bindHoldButton('res-sim-right', 0, 0, -1);
-  document.getElementById('res-sim-low')?.addEventListener('click', () => {
-    tracker.toggleSimLowHeight();
-    render();
-  });
+  bindJoystick('res');
 }
 
 // Keyboard controls for desktop Virtual Walk testing (WASD / Arrow keys / Space to probe)
@@ -1168,7 +1226,9 @@ window.addEventListener('keyup', (e) => {
 
 async function boot(): Promise<void> {
   const status = await tracker.checkNativeSupport();
-  state.preferredMode = status.supported ? 'arcore' : 'simulated';
+  if (!status.supported) {
+    state.preferredMode = 'simulated';
+  }
   render();
 }
 
