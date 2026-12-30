@@ -1724,6 +1724,7 @@ window.addEventListener('keydown', (e) => {
     e.target instanceof HTMLElement && Boolean(e.target.closest('button, input, select, textarea'));
   if (state.screen === 'searching' && e.code === 'Space' && !isInteractiveTarget) {
     e.preventDefault();
+    if (e.repeat) return;
     triggerProbe();
     return;
   }
