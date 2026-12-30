@@ -24,7 +24,8 @@ import { renderBeaconFace } from './ui/beacons';
 import { renderDebriefRadarSVG } from './ui/radar';
 
 type Screen = 'setup' | 'searching' | 'result';
-type SetupSheet = 'none' | 'space' | 'beacon';
+type SetupView = 'home' | 'space' | 'beacon';
+type SlideDir = 'none' | 'forward' | 'back';
 
 interface DrillStats {
   dateKey: string;
@@ -35,7 +36,8 @@ interface DrillStats {
 
 interface AppState {
   screen: Screen;
-  openSheet: SetupSheet;
+  setupView: SetupView;
+  setupSlideDir: SlideDir;
   selectedPreset: SpacePresetId;
   customConfig: SpaceConfig;
   selectedBrand: BeaconBrandId;
@@ -93,7 +95,8 @@ let drillStats: DrillStats = loadDrillStats();
 
 const state: AppState = {
   screen: 'setup',
-  openSheet: 'none',
+  setupView: 'home',
+  setupSlideDir: 'none',
   selectedPreset: 'coarse_fine',
   customConfig: {
     presetId: 'custom',
@@ -198,7 +201,8 @@ async function startPractice(): Promise<void> {
   latestPose = null;
   latestReading = null;
   lowestReadingM = null;
-  state.openSheet = 'none';
+  state.setupView = 'home';
+  state.setupSlideDir = 'none';
   state.resultCollapsed = false;
 
   const mode = await tracker.start(state.preferredMode, handlePoseUpdate);
@@ -305,7 +309,8 @@ async function returnToSetup(): Promise<void> {
   probeResult = null;
   latestPose = null;
   latestReading = null;
-  state.openSheet = 'none';
+  state.setupView = 'home';
+  state.setupSlideDir = 'none';
   state.screen = 'setup';
   setCameraBodyClass(false);
   overlay.render({
@@ -384,6 +389,49 @@ function formatGradeLabel(grade: ProbeResult['grade'] | null): string {
   return '';
 }
 
+function renderSpaceDiagramSVG(presetId: SpacePresetId, active: boolean): string {
+  const stroke = active ? '#c2410c' : '#0284c7';
+  const fill = active ? 'rgba(234,88,12,0.12)' : 'rgba(2,132,199,0.1)';
+  if (presetId === 'fine') {
+    return `
+      <svg class="space-diagram-svg" viewBox="0 0 112 76" aria-hidden="true">
+        <rect x="31" y="13" width="50" height="50" rx="6" fill="${fill}" stroke="${stroke}" stroke-width="2" stroke-dasharray="4 3" />
+        <line x1="64" y1="22" x2="64" y2="38" stroke="#ea580c" stroke-width="1.4" opacity="0.65" />
+        <line x1="56" y1="30" x2="72" y2="30" stroke="#ea580c" stroke-width="1.4" opacity="0.65" />
+        <circle cx="64" cy="30" r="5" fill="#ea580c" stroke="#0f172a" stroke-width="1.4" />
+        <circle cx="44" cy="51" r="4" fill="#0f172a" />
+      </svg>`;
+  }
+  if (presetId === 'coarse_fine') {
+    return `
+      <svg class="space-diagram-svg" viewBox="0 0 112 76" aria-hidden="true">
+        <rect x="18" y="8" width="76" height="60" rx="7" fill="${fill}" stroke="${stroke}" stroke-width="2" stroke-dasharray="5 3" />
+        <path d="M34 57 Q44 30 78 21" fill="none" stroke="#7e22ce" stroke-width="2.2" stroke-dasharray="4 3" />
+        <circle cx="78" cy="21" r="5" fill="#ea580c" stroke="#0f172a" stroke-width="1.4" />
+        <circle cx="34" cy="57" r="4" fill="#0f172a" />
+      </svg>`;
+  }
+  if (presetId === 'full') {
+    return `
+      <svg class="space-diagram-svg" viewBox="0 0 112 76" aria-hidden="true">
+        <rect x="8" y="6" width="96" height="64" rx="7" fill="${fill}" stroke="${stroke}" stroke-width="2" stroke-dasharray="5 3" />
+        <path d="M22 60 L22 18 L48 18 L48 54 L76 22" fill="none" stroke="#0369a1" stroke-width="1.9" stroke-linejoin="round" />
+        <path d="M76 22 Q86 20 90 18" fill="none" stroke="#7e22ce" stroke-width="2" stroke-dasharray="3 2" />
+        <circle cx="90" cy="18" r="5" fill="#ea580c" stroke="#0f172a" stroke-width="1.4" />
+        <circle cx="22" cy="60" r="4" fill="#0f172a" />
+      </svg>`;
+  }
+  return `
+    <svg class="space-diagram-svg" viewBox="0 0 112 76" aria-hidden="true">
+      <line x1="20" y1="24" x2="92" y2="24" stroke="#94a3b8" stroke-width="3.2" stroke-linecap="round" />
+      <circle cx="62" cy="24" r="6.5" fill="#0f172a" />
+      <line x1="20" y1="42" x2="92" y2="42" stroke="#94a3b8" stroke-width="3.2" stroke-linecap="round" />
+      <circle cx="44" cy="42" r="6.5" fill="#ea580c" />
+      <line x1="20" y1="60" x2="92" y2="60" stroke="#94a3b8" stroke-width="3.2" stroke-linecap="round" />
+      <circle cx="74" cy="60" r="6.5" fill="#0284c7" />
+    </svg>`;
+}
+
 function renderSetup(): void {
   const nativeOk = tracker.isNativeSupported();
   const cfg = state.customConfig;
@@ -403,41 +451,65 @@ function renderSetup(): void {
       : 'Ready for your first drill today';
   const drillsCountText = `${drillStats.drillsToday} ${drillStats.drillsToday === 1 ? 'drill' : 'drills'} today`;
 
-  const renderSpaceSheet = (): string => `
-    <div class="sheet-backdrop" id="sheet-backdrop">
-      <div class="bottom-sheet" role="dialog" aria-modal="true" aria-label="Select Open Space">
-        <div class="sheet-handle"></div>
-        <div class="sheet-header">
-          <div>
-            <div class="sheet-title">Open Space &amp; Fidelity</div>
-            <div class="sheet-sub">Scales spawn distance &amp; 457 kHz signal range</div>
+  const slideClass =
+    state.setupSlideDir === 'forward'
+      ? 'slide-in-right'
+      : state.setupSlideDir === 'back'
+        ? 'slide-in-left'
+        : '';
+  state.setupSlideDir = 'none';
+
+  const bindBackToHome = () => {
+    const goHome = () => {
+      state.setupView = 'home';
+      state.setupSlideDir = 'back';
+      render();
+    };
+    document.getElementById('btn-nav-back')?.addEventListener('click', goHome);
+    document.getElementById('btn-nav-done')?.addEventListener('click', goHome);
+  };
+
+  if (state.setupView === 'space') {
+    appEl.innerHTML = `
+      <div class="setup-screen subscreen ${slideClass}">
+        <div class="subscreen-inner">
+          <div class="subscreen-nav">
+            <button class="nav-back-btn" id="btn-nav-back">‹ Back</button>
+            <div class="subscreen-nav-title">Open Space</div>
+            <button class="nav-done-btn" id="btn-nav-done">Done</button>
           </div>
-          <button class="sheet-done-btn" id="btn-close-sheet">Done</button>
-        </div>
-        <div class="sheet-body">
-          <div class="card-grid">
-            ${SPACE_PRESET_LIST.map(
-              (p) => `
-              <button class="choice-card ${state.selectedPreset === p.presetId ? 'selected' : ''}" data-preset="${p.presetId}">
-                <div class="choice-top">
-                  <span class="choice-title">${p.label}</span>
-                  <span class="choice-meta">Min ${p.minSpawnDistanceM}m • Range ${p.signalRangeM}m</span>
-                </div>
-                <div class="choice-sub">${p.fidelity} • Burial ${p.burialDepthMinM}–${p.burialDepthMaxM}m</div>
-              </button>`
-            ).join('')}
-            <button class="choice-card ${state.selectedPreset === 'custom' ? 'selected' : ''}" data-preset="custom">
-              <div class="choice-top">
-                <span class="choice-title" id="custom-card-title">Custom Space (${cfg.widthM} × ${cfg.lengthM} m)</span>
-                <span class="choice-meta" id="custom-card-meta">Min ${cfg.minSpawnDistanceM}m • Range ${cfg.signalRangeM}m</span>
+          <div class="subscreen-lead">
+            <div class="subscreen-heading">How big is your practice area?</div>
+            <div class="subscreen-sub">Scales beacon spawn distance &amp; 457 kHz signal range to fit.</div>
+          </div>
+
+          <div class="space-visual-grid">
+            ${SPACE_PRESET_LIST.map((p) => {
+              const selected = state.selectedPreset === p.presetId;
+              return `
+                <button class="space-visual-tile ${selected ? 'selected' : ''}" data-preset="${p.presetId}">
+                  <div class="space-diagram-box ${selected ? 'selected' : ''}">
+                    ${renderSpaceDiagramSVG(p.presetId, selected)}
+                  </div>
+                  <div class="space-tile-title">${p.widthM} × ${p.lengthM} m</div>
+                  <div class="space-tile-fidelity">${p.fidelity}</div>
+                  <div class="space-tile-meta">Min ${p.minSpawnDistanceM}m • Range ${p.signalRangeM}m</div>
+                </button>`;
+            }).join('')}
+            <button class="space-visual-tile ${state.selectedPreset === 'custom' ? 'selected' : ''}" data-preset="custom">
+              <div class="space-diagram-box ${state.selectedPreset === 'custom' ? 'selected' : ''}">
+                ${renderSpaceDiagramSVG('custom', state.selectedPreset === 'custom')}
               </div>
-              <div class="choice-sub">Dial in exact park/yard dimensions and signal acquisition range</div>
+              <div class="space-tile-title" id="custom-card-title">Custom (${cfg.widthM} × ${cfg.lengthM} m)</div>
+              <div class="space-tile-fidelity">Dial in exact dimensions</div>
+              <div class="space-tile-meta" id="custom-card-meta">Min ${cfg.minSpawnDistanceM}m • Range ${cfg.signalRangeM}m</div>
             </button>
           </div>
+
           ${
             state.selectedPreset === 'custom'
               ? `
-            <div class="custom-panel">
+            <div class="custom-panel subscreen-custom">
               <div class="slider-row">
                 <div class="slider-head"><span>Width</span><strong id="val-width">${cfg.widthM} m</strong></div>
                 <input type="range" id="sl-width" min="3" max="60" step="1" value="${cfg.widthM}" />
@@ -457,55 +529,163 @@ function renderSetup(): void {
             </div>`
               : ''
           }
-        </div>
-      </div>
-    </div>
-  `;
 
-  const renderBeaconSheet = (): string => {
-    const brandModels = getModelsForBrand(state.selectedBrand);
-    return `
-      <div class="sheet-backdrop" id="sheet-backdrop">
-        <div class="bottom-sheet" role="dialog" aria-modal="true" aria-label="Select Avalanche Beacon">
-          <div class="sheet-handle"></div>
-          <div class="sheet-header">
-            <div>
-              <div class="sheet-title">Avalanche Beacon</div>
-              <div class="sheet-sub">Pick a brand, then choose a transceiver model</div>
-            </div>
-            <button class="sheet-done-btn" id="btn-close-sheet">Done</button>
-          </div>
-          <div class="sheet-body">
-            <div class="brand-pills" role="tablist" aria-label="Beacon brand">
-              ${BEACON_BRANDS.map(
-                (b) => `
-                <button class="brand-pill ${state.selectedBrand === b.id ? 'active' : ''}" data-brand="${b.id}" role="tab" aria-selected="${state.selectedBrand === b.id}">
-                  ${b.label}
-                </button>`
-              ).join('')}
-            </div>
-            <div class="model-grid ${brandModels.length === 1 ? 'single-col' : ''}">
-              ${brandModels
-                .map(
-                  (m) => `
-                <button class="choice-card ${state.selectedModel === m.id ? 'selected' : ''}" data-model="${m.id}">
-                  <div class="choice-title">
-                    <span class="model-swatch swatch-${m.id}"></span>${m.name}
-                  </div>
-                  <div class="choice-meta" style="margin-top:2px">${m.brand} • ${m.realRangeM}m spec</div>
-                  <div class="choice-sub">${m.tagline}</div>
-                </button>`
-                )
-                .join('')}
-            </div>
+          <div class="subscreen-footer">
+            <button class="primary-btn cockpit-cta" id="btn-space-confirm">USE ${activeSpace.widthM} × ${activeSpace.lengthM} M SPACE</button>
           </div>
         </div>
       </div>
     `;
-  };
+
+    bindBackToHome();
+    document.getElementById('btn-space-confirm')?.addEventListener('click', () => {
+      state.setupView = 'home';
+      state.setupSlideDir = 'back';
+      render();
+    });
+    appEl.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.selectedPreset = btn.dataset.preset as SpacePresetId;
+        state.setupSlideDir = 'none';
+        savePrefs();
+        render();
+      });
+    });
+
+    const syncCustomDom = () => {
+      const c = state.customConfig;
+      const maxMin = getMaxValidMinSpawnDistance(c.widthM, c.lengthM);
+      if (c.minSpawnDistanceM > maxMin) {
+        c.minSpawnDistanceM = maxMin;
+      }
+      const minSlider = document.getElementById('sl-min') as HTMLInputElement | null;
+      if (minSlider) {
+        minSlider.max = String(maxMin);
+        minSlider.value = String(c.minSpawnDistanceM);
+      }
+      const setText = (id: string, text: string) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = text;
+      };
+      setText('val-width', `${c.widthM} m`);
+      setText('val-length', `${c.lengthM} m`);
+      setText('val-min', `${c.minSpawnDistanceM} m`);
+      setText('val-range', `${c.signalRangeM} m`);
+      setText('custom-card-title', `Custom (${c.widthM} × ${c.lengthM} m)`);
+      setText('custom-card-meta', `Min ${c.minSpawnDistanceM}m • Range ${c.signalRangeM}m`);
+      setText('btn-space-confirm', `USE ${c.widthM} × ${c.lengthM} M SPACE`);
+      savePrefs();
+    };
+
+    const bindSlider = (id: string, onChange: (v: number) => void) => {
+      const el = document.getElementById(id) as HTMLInputElement | null;
+      el?.addEventListener('input', () => {
+        onChange(parseFloat(el.value));
+        syncCustomDom();
+      });
+    };
+    bindSlider('sl-width', (v) => (state.customConfig.widthM = v));
+    bindSlider('sl-length', (v) => (state.customConfig.lengthM = v));
+    bindSlider('sl-min', (v) => (state.customConfig.minSpawnDistanceM = v));
+    bindSlider('sl-range', (v) => (state.customConfig.signalRangeM = v));
+    return;
+  }
+
+  if (state.setupView === 'beacon') {
+    const brandModels = getModelsForBrand(state.selectedBrand);
+    appEl.innerHTML = `
+      <div class="setup-screen subscreen ${slideClass}">
+        <div class="subscreen-inner">
+          <div class="subscreen-nav">
+            <button class="nav-back-btn" id="btn-nav-back">‹ Back</button>
+            <div class="subscreen-nav-title">Avalanche Beacon</div>
+            <button class="nav-done-btn" id="btn-nav-done">Done</button>
+          </div>
+          <div class="subscreen-lead">
+            <div class="subscreen-heading">Select brand &amp; transceiver</div>
+            <div class="subscreen-sub">Each model replicates its real LCD, arrow behavior, and audio cadence.</div>
+          </div>
+
+          <div class="brand-pills" role="tablist" aria-label="Beacon brand">
+            ${BEACON_BRANDS.map(
+              (b) => `
+              <button class="brand-pill ${state.selectedBrand === b.id ? 'active' : ''}" data-brand="${b.id}" role="tab" aria-selected="${state.selectedBrand === b.id}">
+                ${b.label}
+              </button>`
+            ).join('')}
+          </div>
+
+          <div class="beacon-visual-grid ${brandModels.length === 1 ? 'single-col' : ''}">
+            ${brandModels
+              .map(
+                (m) => `
+              <button class="beacon-visual-card ${state.selectedModel === m.id ? 'selected' : ''}" data-model="${m.id}">
+                <div class="beacon-card-preview" aria-hidden="true">
+                  <div class="beacon-card-scale">
+                    ${renderBeaconFace(m.id, HERO_PREVIEW_READING, null)}
+                  </div>
+                </div>
+                <div class="beacon-card-name">${m.name}</div>
+                <div class="beacon-card-meta">${m.brand} • ${m.realRangeM}m spec</div>
+                <div class="beacon-card-tagline">${m.tagline}</div>
+              </button>`
+              )
+              .join('')}
+          </div>
+
+          <div class="subscreen-footer">
+            <button class="primary-btn cockpit-cta" id="btn-beacon-confirm">USE ${activeModel.name.toUpperCase()}</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    bindBackToHome();
+    document.getElementById('btn-beacon-confirm')?.addEventListener('click', () => {
+      state.setupView = 'home';
+      state.setupSlideDir = 'back';
+      render();
+    });
+    appEl.querySelectorAll<HTMLButtonElement>('[data-brand]').forEach((btn, idx, list) => {
+      const selectBrand = (brand: BeaconBrandId, focusTab: boolean) => {
+        state.selectedBrand = brand;
+        const models = getModelsForBrand(brand);
+        if (models.length > 0 && !models.some((m) => m.id === state.selectedModel)) {
+          state.selectedModel = models[0].id;
+        }
+        state.setupSlideDir = 'none';
+        savePrefs();
+        render();
+        if (focusTab) {
+          appEl.querySelector<HTMLButtonElement>(`[data-brand="${brand}"]`)?.focus();
+        }
+      };
+      btn.addEventListener('click', () => {
+        selectBrand(btn.dataset.brand as BeaconBrandId, true);
+      });
+      btn.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+          e.preventDefault();
+          const nextIdx = (idx + (e.key === 'ArrowRight' ? 1 : list.length - 1)) % list.length;
+          selectBrand(list[nextIdx].dataset.brand as BeaconBrandId, true);
+        }
+      });
+    });
+
+    appEl.querySelectorAll<HTMLButtonElement>('[data-model]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.selectedModel = btn.dataset.model as BeaconModelId;
+        state.selectedBrand = BEACON_MODELS[state.selectedModel].brandId;
+        state.setupSlideDir = 'none';
+        savePrefs();
+        render();
+      });
+    });
+    return;
+  }
 
   appEl.innerHTML = `
-    <div class="setup-screen cockpit-screen">
+    <div class="setup-screen cockpit-screen ${slideClass}">
       <div class="cockpit-inner">
         <div class="app-header cockpit-header">
           <div class="brand-lockup">
@@ -578,9 +758,6 @@ function renderSetup(): void {
           <span class="stats-count">${drillsCountText}</span>
         </div>
       </div>
-
-      ${state.openSheet === 'space' ? renderSpaceSheet() : ''}
-      ${state.openSheet === 'beacon' ? renderBeaconSheet() : ''}
     </div>
   `;
 
@@ -589,12 +766,14 @@ function renderSetup(): void {
   });
 
   document.getElementById('btn-open-space')?.addEventListener('click', () => {
-    state.openSheet = 'space';
+    state.setupView = 'space';
+    state.setupSlideDir = 'forward';
     render();
   });
 
   document.getElementById('btn-open-beacon')?.addEventListener('click', () => {
-    state.openSheet = 'beacon';
+    state.setupView = 'beacon';
+    state.setupSlideDir = 'forward';
     render();
   });
 
@@ -615,96 +794,6 @@ function renderSetup(): void {
     state.preferredMode = state.preferredMode === 'arcore' ? 'simulated' : 'arcore';
     render();
   });
-
-  const closeSheet = () => {
-    state.openSheet = 'none';
-    render();
-  };
-
-  document.getElementById('btn-close-sheet')?.addEventListener('click', closeSheet);
-  document.getElementById('sheet-backdrop')?.addEventListener('click', (e) => {
-    if (e.target === e.currentTarget) {
-      closeSheet();
-    }
-  });
-
-  appEl.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.selectedPreset = btn.dataset.preset as SpacePresetId;
-      savePrefs();
-      render();
-    });
-  });
-
-  appEl.querySelectorAll<HTMLButtonElement>('[data-brand]').forEach((btn, idx, list) => {
-    const selectBrand = (brand: BeaconBrandId, focusTab: boolean) => {
-      state.selectedBrand = brand;
-      const models = getModelsForBrand(brand);
-      if (models.length > 0 && !models.some((m) => m.id === state.selectedModel)) {
-        state.selectedModel = models[0].id;
-      }
-      savePrefs();
-      render();
-      if (focusTab) {
-        appEl.querySelector<HTMLButtonElement>(`[data-brand="${brand}"]`)?.focus();
-      }
-    };
-    btn.addEventListener('click', () => {
-      selectBrand(btn.dataset.brand as BeaconBrandId, true);
-    });
-    btn.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-        e.preventDefault();
-        const nextIdx = (idx + (e.key === 'ArrowRight' ? 1 : list.length - 1)) % list.length;
-        selectBrand(list[nextIdx].dataset.brand as BeaconBrandId, true);
-      }
-    });
-  });
-
-  appEl.querySelectorAll<HTMLButtonElement>('[data-model]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.selectedModel = btn.dataset.model as BeaconModelId;
-      state.selectedBrand = BEACON_MODELS[state.selectedModel].brandId;
-      savePrefs();
-      render();
-    });
-  });
-
-  const syncCustomDom = () => {
-    const c = state.customConfig;
-    const maxMin = getMaxValidMinSpawnDistance(c.widthM, c.lengthM);
-    if (c.minSpawnDistanceM > maxMin) {
-      c.minSpawnDistanceM = maxMin;
-    }
-    const minSlider = document.getElementById('sl-min') as HTMLInputElement | null;
-    if (minSlider) {
-      minSlider.max = String(maxMin);
-      minSlider.value = String(c.minSpawnDistanceM);
-    }
-    const setText = (id: string, text: string) => {
-      const el = document.getElementById(id);
-      if (el) el.textContent = text;
-    };
-    setText('val-width', `${c.widthM} m`);
-    setText('val-length', `${c.lengthM} m`);
-    setText('val-min', `${c.minSpawnDistanceM} m`);
-    setText('val-range', `${c.signalRangeM} m`);
-    setText('custom-card-title', `Custom Space (${c.widthM} × ${c.lengthM} m)`);
-    setText('custom-card-meta', `Min ${c.minSpawnDistanceM}m • Range ${c.signalRangeM}m`);
-    savePrefs();
-  };
-
-  const bindSlider = (id: string, onChange: (v: number) => void) => {
-    const el = document.getElementById(id) as HTMLInputElement | null;
-    el?.addEventListener('input', () => {
-      onChange(parseFloat(el.value));
-      syncCustomDom();
-    });
-  };
-  bindSlider('sl-width', (v) => (state.customConfig.widthM = v));
-  bindSlider('sl-length', (v) => (state.customConfig.lengthM = v));
-  bindSlider('sl-min', (v) => (state.customConfig.minSpawnDistanceM = v));
-  bindSlider('sl-range', (v) => (state.customConfig.signalRangeM = v));
 }
 
 function renderSearching(): void {
@@ -942,8 +1031,9 @@ function syncKeyboardSim(): void {
 }
 
 window.addEventListener('keydown', (e) => {
-  if (state.screen === 'setup' && state.openSheet !== 'none' && e.key === 'Escape') {
-    state.openSheet = 'none';
+  if (state.screen === 'setup' && state.setupView !== 'home' && e.key === 'Escape') {
+    state.setupView = 'home';
+    state.setupSlideDir = 'back';
     render();
     return;
   }
