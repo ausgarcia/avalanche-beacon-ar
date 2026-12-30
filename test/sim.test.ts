@@ -22,6 +22,7 @@ import {
   gradeProbeError,
   spawnTransmitter,
 } from '../src/sim/session';
+import { computeStatsSummary, recordDrillIfOfficial, type OfficialDrillRecord } from '../src/sim/stats';
 import type { Pose6DoF } from '../src/sim/types';
 
 function makePose(x: number, y: number, z: number, yawRad = 0, groundY = 0): Pose6DoF {
@@ -260,5 +261,48 @@ describe('session spawning and probing', () => {
     expect(aligned.signalStrength).toBeGreaterThan(perp.signalStrength * 2);
     expect(aligned.beepIntervalMs).toBe(1000);
     expect(perp.beepIntervalMs).toBe(1000);
+  });
+
+  it('tracks official drill stats and excludes Easy Mode runs', () => {
+    const base: OfficialDrillRecord = {
+      timestampMs: 1000,
+      dateKey: '2026-12-30',
+      modelId: 'barryvox',
+      spaceLabel: '15×15m',
+      horizontalErrorM: 0.3,
+      elapsedSec: 25,
+      grade: 'strike',
+    };
+
+    // Easy Mode drill must NOT be recorded
+    const ignored = recordDrillIfOfficial([], base, true);
+    expect(ignored.counted).toBe(false);
+    expect(ignored.history).toHaveLength(0);
+
+    // Official drills (Easy Mode off) accumulate accurately
+    let hist: OfficialDrillRecord[] = [];
+    hist = recordDrillIfOfficial(hist, { ...base, horizontalErrorM: 0.4, elapsedSec: 30, grade: 'strike' }, false).history;
+    hist = recordDrillIfOfficial(hist, { ...base, horizontalErrorM: 0.2, elapsedSec: 20, grade: 'strike' }, false).history;
+    hist = recordDrillIfOfficial(hist, { ...base, horizontalErrorM: 0.8, elapsedSec: 40, grade: 'close' }, false).history;
+    hist = recordDrillIfOfficial(
+      hist,
+      { ...base, dateKey: '2026-12-29', horizontalErrorM: 1.4, elapsedSec: 50, grade: 'miss' },
+      false
+    ).history;
+
+    const summary = computeStatsSummary(hist, '2026-12-30');
+    expect(summary.totalDrills).toBe(4);
+    expect(summary.drillsToday).toBe(3);
+    expect(summary.bestProbeM).toBeCloseTo(0.2, 4);
+    expect(summary.avgProbeM).toBeCloseTo(0.7, 4);
+    expect(summary.strikeCount).toBe(2);
+    expect(summary.closeCount).toBe(1);
+    expect(summary.missCount).toBe(1);
+    expect(summary.strikeRatePct).toBe(50);
+    expect(summary.hitRatePct).toBe(75);
+    expect(summary.avgTimeSec).toBeCloseTo(35, 4);
+    expect(summary.bestTimeSec).toBeCloseTo(20, 4);
+    expect(summary.bestStrikeStreak).toBe(2);
+    expect(summary.currentStrikeStreak).toBe(0);
   });
 });

@@ -11,6 +11,15 @@ import {
   getModelsForBrand,
 } from './sim/models';
 import { SearchSession, getMaxValidMinSpawnDistance } from './sim/session';
+import {
+  clearOfficialDrills,
+  computeStatsSummary,
+  getLocalDateKey,
+  loadOfficialDrills,
+  recordDrillIfOfficial,
+  saveOfficialDrills,
+  type OfficialDrillRecord,
+} from './sim/stats';
 import type {
   BeaconBrandId,
   BeaconModelId,
@@ -24,15 +33,8 @@ import { renderBeaconFace } from './ui/beacons';
 import { renderDebriefRadarSVG } from './ui/radar';
 
 type Screen = 'setup' | 'searching' | 'result';
-type SetupView = 'home' | 'space' | 'beacon';
+type SetupView = 'home' | 'space' | 'beacon' | 'stats';
 type SlideDir = 'none' | 'forward' | 'back';
-
-interface DrillStats {
-  dateKey: string;
-  drillsToday: number;
-  lastProbeM: number | null;
-  lastGrade: ProbeResult['grade'] | null;
-}
 
 interface AppState {
   screen: Screen;
@@ -52,46 +54,11 @@ interface AppState {
 }
 
 const PREFS_KEY = 'beaconar_prefs_v1';
-const STATS_KEY = 'beaconar_stats_v1';
 
-function todayDateKey(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-function loadDrillStats(): DrillStats {
-  const today = todayDateKey();
-  try {
-    const raw = localStorage.getItem(STATS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<DrillStats>;
-      if (parsed.dateKey === today) {
-        return {
-          dateKey: today,
-          drillsToday: typeof parsed.drillsToday === 'number' ? parsed.drillsToday : 0,
-          lastProbeM: typeof parsed.lastProbeM === 'number' ? parsed.lastProbeM : null,
-          lastGrade:
-            parsed.lastGrade === 'strike' || parsed.lastGrade === 'close' || parsed.lastGrade === 'miss'
-              ? parsed.lastGrade
-              : null,
-        };
-      }
-    }
-  } catch {
-    // Ignore storage access errors
-  }
-  return { dateKey: today, drillsToday: 0, lastProbeM: null, lastGrade: null };
-}
-
-function saveDrillStats(stats: DrillStats): void {
-  try {
-    localStorage.setItem(STATS_KEY, JSON.stringify(stats));
-  } catch {
-    // Ignore storage access errors
-  }
-}
-
-let drillStats: DrillStats = loadDrillStats();
+let officialDrills: OfficialDrillRecord[] = loadOfficialDrills();
+let usedEasyModeInDrill = false;
+let lastProbeCounted = true;
+let confirmingStatsReset = false;
 
 const state: AppState = {
   screen: 'setup',
@@ -201,6 +168,9 @@ async function startPractice(): Promise<void> {
   latestPose = null;
   latestReading = null;
   lowestReadingM = null;
+  usedEasyModeInDrill = state.easyMode;
+  lastProbeCounted = true;
+  confirmingStatsReset = false;
   state.setupView = 'home';
   state.setupSlideDir = 'none';
   state.resultCollapsed = false;
@@ -286,14 +256,22 @@ function handlePoseUpdate(pose: Pose6DoF): void {
 function triggerProbe(): void {
   if (!session || !isPoseTracked(latestPose)) return;
   probeResult = session.probe(latestPose);
-  const today = todayDateKey();
-  if (drillStats.dateKey !== today) {
-    drillStats = { dateKey: today, drillsToday: 0, lastProbeM: null, lastGrade: null };
+  const spaceCfg = getActiveSpaceConfig();
+  const record: OfficialDrillRecord = {
+    timestampMs: Date.now(),
+    dateKey: getLocalDateKey(),
+    modelId: state.selectedModel,
+    spaceLabel: `${spaceCfg.widthM}×${spaceCfg.lengthM}m`,
+    horizontalErrorM: probeResult.horizontalErrorM,
+    elapsedSec: probeResult.elapsedSec,
+    grade: probeResult.grade,
+  };
+  const updated = recordDrillIfOfficial(officialDrills, record, usedEasyModeInDrill);
+  officialDrills = updated.history;
+  lastProbeCounted = updated.counted;
+  if (updated.counted) {
+    saveOfficialDrills(officialDrills);
   }
-  drillStats.drillsToday += 1;
-  drillStats.lastProbeM = probeResult.horizontalErrorM;
-  drillStats.lastGrade = probeResult.grade;
-  saveDrillStats(drillStats);
   state.screen = 'result';
   state.resultCollapsed = false;
   audio.playProbeTone(probeResult.grade === 'strike');
@@ -445,11 +423,15 @@ function renderSetup(): void {
   const spaceCompact = `${activeSpace.widthM} × ${activeSpace.lengthM} m • Min ${activeSpace.minSpawnDistanceM}m`;
   const effectiveMode: TrackerMode = nativeOk ? state.preferredMode : 'simulated';
 
-  const lastProbeText =
-    drillStats.lastProbeM !== null
-      ? `Last probe: ${drillStats.lastProbeM.toFixed(2)} m (${formatGradeLabel(drillStats.lastGrade)})`
-      : 'Ready for your first drill today';
-  const drillsCountText = `${drillStats.drillsToday} ${drillStats.drillsToday === 1 ? 'drill' : 'drills'} today`;
+  const statsSummary = computeStatsSummary(officialDrills);
+  const statsBarLeft =
+    statsSummary.totalDrills > 0 && statsSummary.bestProbeM !== null && statsSummary.avgProbeM !== null
+      ? `Best ${statsSummary.bestProbeM.toFixed(2)}m • Avg ${statsSummary.avgProbeM.toFixed(2)}m • ${statsSummary.strikeRatePct}% strikes`
+      : 'Stats — No official drills yet';
+  const statsBarRight =
+    statsSummary.totalDrills > 0
+      ? `${statsSummary.totalDrills} ${statsSummary.totalDrills === 1 ? 'run' : 'runs'} ›`
+      : 'View ›';
 
   const slideClass =
     state.setupSlideDir === 'forward'
@@ -461,6 +443,7 @@ function renderSetup(): void {
 
   const bindBackToHome = () => {
     const goHome = () => {
+      confirmingStatsReset = false;
       state.setupView = 'home';
       state.setupSlideDir = 'back';
       render();
@@ -468,6 +451,116 @@ function renderSetup(): void {
     document.getElementById('btn-nav-back')?.addEventListener('click', goHome);
     document.getElementById('btn-nav-done')?.addEventListener('click', goHome);
   };
+
+  if (state.setupView === 'stats') {
+    const recent = [...officialDrills].reverse().slice(0, 8);
+    appEl.innerHTML = `
+      <div class="setup-screen subscreen ${slideClass}">
+        <div class="subscreen-inner">
+          <div class="subscreen-nav">
+            <button class="nav-back-btn" id="btn-nav-back">‹ Back</button>
+            <div class="subscreen-nav-title">Official Stats</div>
+            <button class="nav-done-btn" id="btn-nav-done">Done</button>
+          </div>
+
+          <div class="stats-rule-banner">
+            Official drills only — <strong>Easy Mode (AR RF Field)</strong> runs are excluded.
+          </div>
+
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <div class="kpi-label">Best Probe</div>
+              <div class="kpi-val">${statsSummary.bestProbeM !== null ? `${statsSummary.bestProbeM.toFixed(2)} m` : '—'}</div>
+              <div class="kpi-sub">Closest horizontal hit</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Average Probe</div>
+              <div class="kpi-val">${statsSummary.avgProbeM !== null ? `${statsSummary.avgProbeM.toFixed(2)} m` : '—'}</div>
+              <div class="kpi-sub">${statsSummary.totalDrills} official ${statsSummary.totalDrills === 1 ? 'drill' : 'drills'}</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Strike Rate (≤0.5m)</div>
+              <div class="kpi-val">${statsSummary.strikeRatePct !== null ? `${statsSummary.strikeRatePct}%` : '—'}</div>
+              <div class="kpi-sub">${statsSummary.strikeCount} strikes • ${statsSummary.closeCount} spiral • ${statsSummary.missCount} miss</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Avg Search Time</div>
+              <div class="kpi-val">${statsSummary.avgTimeSec !== null ? formatTime(statsSummary.avgTimeSec) : '—'}</div>
+              <div class="kpi-sub">${statsSummary.bestTimeSec !== null ? `Best ${formatTime(statsSummary.bestTimeSec)}` : 'No timed runs yet'}</div>
+            </div>
+          </div>
+
+          <div class="streak-strip">
+            <div><span>Today</span><strong>${statsSummary.drillsToday}</strong></div>
+            <div><span>Hit Rate (≤1m)</span><strong>${statsSummary.hitRatePct !== null ? `${statsSummary.hitRatePct}%` : '—'}</strong></div>
+            <div><span>Streak</span><strong>${statsSummary.currentStrikeStreak}</strong></div>
+            <div><span>Best Streak</span><strong>${statsSummary.bestStrikeStreak}</strong></div>
+          </div>
+
+          <div class="cockpit-section-label">Recent Official Drills</div>
+          ${
+            recent.length === 0
+              ? `<div class="stats-empty">Complete a practice drill with <strong>RF Field: Off</strong> to record your first official score.</div>`
+              : `<div class="recent-list">
+                  ${recent
+                    .map((r) => {
+                      const mName = BEACON_MODELS[r.modelId]?.name ?? r.modelId;
+                      const gClass =
+                        r.grade === 'strike'
+                          ? 'verdict-strike'
+                          : r.grade === 'close'
+                            ? 'verdict-close'
+                            : 'verdict-miss';
+                      return `
+                        <div class="recent-row">
+                          <div class="recent-left">
+                            <div class="recent-title">${mName} • ${r.spaceLabel}</div>
+                            <div class="recent-sub">${r.dateKey} • ${formatTime(r.elapsedSec)}</div>
+                          </div>
+                          <div class="recent-right">
+                            <span class="recent-err">${r.horizontalErrorM.toFixed(2)} m</span>
+                            <span class="recent-grade ${gClass}">${formatGradeLabel(r.grade)}</span>
+                          </div>
+                        </div>`;
+                    })
+                    .join('')}
+                </div>`
+          }
+
+          ${
+            statsSummary.totalDrills > 0
+              ? `<div class="subscreen-footer">
+                  ${
+                    confirmingStatsReset
+                      ? `<div class="reset-confirm-row">
+                          <button class="secondary-btn" id="btn-reset-cancel">Cancel</button>
+                          <button class="danger-btn" id="btn-reset-confirm">Confirm Clear All</button>
+                        </div>`
+                      : `<button class="secondary-btn" id="btn-reset-stats" style="width:100%">Reset Official Stats</button>`
+                  }
+                </div>`
+              : ''
+          }
+        </div>
+      </div>
+    `;
+
+    bindBackToHome();
+    document.getElementById('btn-reset-stats')?.addEventListener('click', () => {
+      confirmingStatsReset = true;
+      render();
+    });
+    document.getElementById('btn-reset-cancel')?.addEventListener('click', () => {
+      confirmingStatsReset = false;
+      render();
+    });
+    document.getElementById('btn-reset-confirm')?.addEventListener('click', () => {
+      officialDrills = clearOfficialDrills();
+      confirmingStatsReset = false;
+      render();
+    });
+    return;
+  }
 
   if (state.setupView === 'space') {
     appEl.innerHTML = `
@@ -753,10 +846,10 @@ function renderSetup(): void {
           </button>
         </div>
 
-        <div class="cockpit-stats-bar">
-          <span class="stats-last">${lastProbeText}</span>
-          <span class="stats-count">${drillsCountText}</span>
-        </div>
+        <button class="cockpit-stats-bar" id="btn-open-stats">
+          <span class="stats-last">${statsBarLeft}</span>
+          <span class="stats-count">${statsBarRight}</span>
+        </button>
       </div>
     </div>
   `;
@@ -773,6 +866,13 @@ function renderSetup(): void {
 
   document.getElementById('btn-open-beacon')?.addEventListener('click', () => {
     state.setupView = 'beacon';
+    state.setupSlideDir = 'forward';
+    render();
+  });
+
+  document.getElementById('btn-open-stats')?.addEventListener('click', () => {
+    confirmingStatsReset = false;
+    state.setupView = 'stats';
     state.setupSlideDir = 'forward';
     render();
   });
@@ -852,6 +952,9 @@ function renderSearching(): void {
 
   document.getElementById('btn-rf')?.addEventListener('click', () => {
     state.easyMode = !state.easyMode;
+    if (state.easyMode) {
+      usedEasyModeInDrill = true;
+    }
     render();
   });
   document.getElementById('btn-mute')?.addEventListener('click', () => {
@@ -939,6 +1042,11 @@ function renderResult(): void {
         </div>
 
         <div class="error-big">${r.horizontalErrorM.toFixed(2)} m off</div>
+        ${
+          lastProbeCounted
+            ? ''
+            : `<div class="unranked-note">Easy Mode active during drill — excluded from Official Stats</div>`
+        }
         <p class="error-sub">
           ${
             r.grade === 'strike'
