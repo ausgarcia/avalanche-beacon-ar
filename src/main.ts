@@ -1351,6 +1351,12 @@ function bindJoystick(prefix: string): void {
       });
       btn.addEventListener('pointercancel', () => endPress(false));
       btn.addEventListener('lostpointercapture', () => endPress(false));
+      btn.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          tracker.bracketStep(fwdSign * 0.15, rightSign * 0.15);
+        }
+      });
     });
     return;
   }
@@ -1700,6 +1706,18 @@ const MOVE_KEYS = new Set(['KeyW', 'ArrowUp', 'KeyS', 'ArrowDown']);
 const TURN_KEYS = new Set(['KeyA', 'ArrowLeft', 'KeyD', 'ArrowRight']);
 function syncKeyboardSim(changedCode: string): void {
   if (state.activeMode !== 'simulated') return;
+  if (tracker.isSimBracketMode()) {
+    if (MOVE_KEYS.has(changedCode) || TURN_KEYS.has(changedCode)) {
+      const fwd =
+        (keysDown.has('KeyW') || keysDown.has('ArrowUp') ? 1 : 0) -
+        (keysDown.has('KeyS') || keysDown.has('ArrowDown') ? 1 : 0);
+      const right =
+        (keysDown.has('KeyD') || keysDown.has('ArrowRight') ? 1 : 0) -
+        (keysDown.has('KeyA') || keysDown.has('ArrowLeft') ? 1 : 0);
+      tracker.setSimMove(fwd, right);
+    }
+    return;
+  }
   if (MOVE_KEYS.has(changedCode)) {
     const fwd =
       (keysDown.has('KeyW') || keysDown.has('ArrowUp') ? 1 : 0) -
