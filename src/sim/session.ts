@@ -1,4 +1,12 @@
-import { getHorizontalBasis, getHorizontalFluxTangent, normalize, traceLocalFluxSegment } from './dipole';
+import {
+  computeDipoleField,
+  getHorizontalBasis,
+  getHorizontalFluxTangent,
+  length,
+  normalize,
+  sub,
+  traceLocalFluxSegment,
+} from './dipole';
 import type {
   BeaconReading,
   BurialProbeRecord,
@@ -364,19 +372,25 @@ export class SearchSession {
    * Returns the closest unmarked transmitter to the given pose (strongest 457 kHz signal),
    * or falls back to the first transmitter if all are marked.
    */
+  /**
+   * Returns the unmarked transmitter with the strongest 457 kHz dipole field
+   * (lowest field-inverted effective distance, matching evaluateBeaconReading),
+   * or falls back to the first transmitter if all are marked.
+   */
   getActiveTransmitter(pose: Pose6DoF): { transmitter: SpawnedTransmitter; index: number } {
     let bestIdx = 0;
-    let bestDist = Infinity;
+    let bestEffectiveDist = Infinity;
     for (let i = 0; i < this.transmitters.length; i++) {
       if (this.markedIndices.has(i)) continue;
       const tx = this.transmitters[i];
-      const d = Math.hypot(
-        pose.position.x - tx.position.x,
-        pose.position.y - tx.position.y,
-        pose.position.z - tx.position.z
-      );
-      if (d < bestDist) {
-        bestDist = d;
+      const r = sub(pose.position, tx.position);
+      const slant = length(r);
+      const bMag = length(computeDipoleField(r, tx.dipoleAxis));
+      const fieldDist = bMag > 1e-12 ? Math.pow(1 / bMag, 1 / 3) * 1.12 : slant;
+      const blend = Math.min(1, slant / 4.0);
+      const effectiveDist = slant * (1 - blend) + fieldDist * blend;
+      if (effectiveDist < bestEffectiveDist) {
+        bestEffectiveDist = effectiveDist;
         bestIdx = i;
       }
     }
