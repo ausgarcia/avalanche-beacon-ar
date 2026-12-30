@@ -921,7 +921,15 @@ function renderSetup(): void {
   });
 
   document.getElementById('btn-toggle-rf')?.addEventListener('click', () => {
-    state.easyMode = !state.easyMode;
+    if (!state.easyMode) {
+      showRfConfirmModal(false, () => {
+        state.easyMode = true;
+        savePrefs();
+        render();
+      });
+      return;
+    }
+    state.easyMode = false;
     savePrefs();
     render();
   });
@@ -934,22 +942,85 @@ function renderSetup(): void {
   });
 }
 
+function showRfConfirmModal(inDrill: boolean, onConfirm: () => void): void {
+  document.getElementById('rf-confirm-overlay')?.remove();
+  const overlayEl = document.createElement('div');
+  overlayEl.id = 'rf-confirm-overlay';
+  overlayEl.className = 'rf-modal-backdrop';
+  overlayEl.setAttribute('role', 'dialog');
+  overlayEl.setAttribute('aria-modal', 'true');
+  overlayEl.setAttribute('aria-labelledby', 'rf-modal-title');
+  overlayEl.innerHTML = `
+    <div class="rf-modal-card">
+      <div class="rf-modal-badge">EASY MODE • UNRANKED</div>
+      <h2 class="rf-modal-title" id="rf-modal-title">${
+        inDrill ? 'Turn on RF Field mid-drill?' : 'Turn on Easy Mode (RF Field)?'
+      }</h2>
+      <p class="rf-modal-body">${
+        inDrill
+          ? 'Showing live 457 kHz flux lines helps you learn how beacons follow curved fields, but <strong>this drill will no longer count toward your Official Stats</strong>.'
+          : 'Live 457 kHz flux lines help you learn how beacons follow curved fields, but <strong>drills with RF Field enabled will not count toward your Official Stats</strong>.'
+      }</p>
+      <div class="rf-modal-actions">
+        <button class="secondary-btn rf-modal-btn" id="rf-modal-cancel">${
+          inDrill ? 'Keep Ranked' : 'Cancel'
+        }</button>
+        <button class="primary-btn rf-modal-btn" id="rf-modal-confirm">${
+          inDrill ? 'Turn RF On' : 'Enable RF Field'
+        }</button>
+      </div>
+    </div>
+  `;
+
+  const close = () => {
+    appEl.inert = false;
+    window.removeEventListener('keydown', onKeyDown);
+    overlayEl.remove();
+  };
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      close();
+    }
+  };
+
+  overlayEl.addEventListener('click', (e) => {
+    if (e.target === overlayEl) close();
+  });
+  appEl.inert = true;
+  document.body.appendChild(overlayEl);
+  window.addEventListener('keydown', onKeyDown);
+
+  const cancelBtn = document.getElementById('rf-modal-cancel');
+  cancelBtn?.addEventListener('click', close);
+  cancelBtn?.focus();
+  document.getElementById('rf-modal-confirm')?.addEventListener('click', () => {
+    close();
+    onConfirm();
+  });
+}
+
 function renderJoystickHTML(prefix: string): string {
   const isLow = tracker.isSimLowHeight();
   return `
-    <div class="joystick-dock" aria-label="On-screen joystick controls">
-      <div class="joy-pad" id="${prefix}-joy-pad" role="slider" aria-label="Walk and turn joystick">
+    <div class="joystick-dock" aria-label="On-screen movement and camera controls">
+      <div class="joy-pad" id="${prefix}-joy-pad" role="slider" aria-label="Walk and strafe joystick">
         <span class="joy-dir joy-up" aria-hidden="true">▲</span>
         <span class="joy-dir joy-down" aria-hidden="true">▼</span>
-        <span class="joy-dir joy-left" aria-hidden="true">↺</span>
-        <span class="joy-dir joy-right" aria-hidden="true">↻</span>
+        <span class="joy-dir joy-left" aria-hidden="true">◀</span>
+        <span class="joy-dir joy-right" aria-hidden="true">▶</span>
         <div class="joy-knob" id="${prefix}-joy-knob"></div>
       </div>
       <div class="joy-side">
+        <div class="look-pad" id="${prefix}-look-pad" role="slider" aria-label="Turn camera left or right">
+          <span class="look-dir look-left" aria-hidden="true">↺</span>
+          <span class="look-label">CAMERA</span>
+          <span class="look-dir look-right" aria-hidden="true">↻</span>
+          <div class="look-knob" id="${prefix}-look-knob"></div>
+        </div>
         <button class="joy-height-btn ${isLow ? 'active' : ''}" id="${prefix}-sim-low">
           ${isLow ? 'Stand Up' : 'Crouch Low'}
         </button>
-        <div class="joy-hint">Drag stick to walk &amp; turn</div>
       </div>
     </div>`;
 }
@@ -958,12 +1029,20 @@ function bindJoystick(prefix: string): void {
   tracker.setSimInput(0, 0, 0);
   const pad = document.getElementById(`${prefix}-joy-pad`);
   const knob = document.getElementById(`${prefix}-joy-knob`);
+  const lookPad = document.getElementById(`${prefix}-look-pad`);
+  const lookKnob = document.getElementById(`${prefix}-look-knob`);
   if (!pad || !knob) return;
 
-  let activePointerId: number | null = null;
   const deadzone = 0.12;
+  const shape = (v: number): number => {
+    const a = Math.abs(v);
+    if (a < deadzone) return 0;
+    return Math.sign(v) * ((a - deadzone) / (1 - deadzone));
+  };
 
-  const updateFromClient = (clientX: number, clientY: number) => {
+  let movePointerId: number | null = null;
+
+  const updateMoveFromClient = (clientX: number, clientY: number) => {
     const rect = pad.getBoundingClientRect();
     const maxRadius = Math.max(20, rect.width / 2 - 16);
     const cx = rect.left + rect.width / 2;
@@ -979,50 +1058,96 @@ function bindJoystick(prefix: string): void {
 
     const normX = dx / maxRadius;
     const normY = dy / maxRadius;
-    const shape = (v: number): number => {
-      const a = Math.abs(v);
-      if (a < deadzone) return 0;
-      return Math.sign(v) * ((a - deadzone) / (1 - deadzone));
-    };
-    // Up (-Y) = walk forward (+1), Left (-X) = turn left (+1)
-    tracker.setSimInput(shape(-normY), 0, shape(-normX));
+    // Up (-Y) = walk forward (+1), Right (+X) = strafe right (+1)
+    tracker.setSimMove(shape(-normY), shape(normX));
   };
 
-  const resetStick = () => {
-    activePointerId = null;
+  const resetMoveStick = () => {
+    movePointerId = null;
     pad.classList.remove('dragging');
     knob.style.transform = 'translate(0px, 0px)';
-    tracker.setSimInput(0, 0, 0);
+    tracker.setSimMove(0, 0);
   };
 
   pad.addEventListener('pointerdown', (e) => {
     e.preventDefault();
-    activePointerId = e.pointerId;
+    movePointerId = e.pointerId;
     pad.setPointerCapture(e.pointerId);
     pad.classList.add('dragging');
-    updateFromClient(e.clientX, e.clientY);
+    updateMoveFromClient(e.clientX, e.clientY);
   });
 
   pad.addEventListener('pointermove', (e) => {
-    if (activePointerId !== e.pointerId) return;
+    if (movePointerId !== e.pointerId) return;
     e.preventDefault();
-    updateFromClient(e.clientX, e.clientY);
+    updateMoveFromClient(e.clientX, e.clientY);
   });
 
   pad.addEventListener('pointerup', (e) => {
-    if (activePointerId !== e.pointerId) return;
-    resetStick();
+    if (movePointerId !== e.pointerId) return;
+    resetMoveStick();
   });
 
   pad.addEventListener('pointercancel', (e) => {
-    if (activePointerId !== e.pointerId) return;
-    resetStick();
+    if (movePointerId !== e.pointerId) return;
+    resetMoveStick();
   });
 
   pad.addEventListener('lostpointercapture', (e) => {
-    if (activePointerId !== e.pointerId) return;
-    resetStick();
+    if (movePointerId !== e.pointerId) return;
+    resetMoveStick();
   });
+
+  if (lookPad && lookKnob) {
+    let lookPointerId: number | null = null;
+
+    const updateLookFromClient = (clientX: number) => {
+      const rect = lookPad.getBoundingClientRect();
+      const maxX = Math.max(18, rect.width / 2 - 20);
+      const cx = rect.left + rect.width / 2;
+      const dx = Math.max(-maxX, Math.min(maxX, clientX - cx));
+      lookKnob.style.transform = `translateX(${dx}px)`;
+      const normX = dx / maxX;
+      // Dragging left (-X) turns camera left (+turnRate); dragging right (+X) turns right (-turnRate)
+      tracker.setSimTurn(shape(-normX));
+    };
+
+    const resetLook = () => {
+      lookPointerId = null;
+      lookPad.classList.remove('dragging');
+      lookKnob.style.transform = 'translateX(0px)';
+      tracker.setSimTurn(0);
+    };
+
+    lookPad.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      lookPointerId = e.pointerId;
+      lookPad.setPointerCapture(e.pointerId);
+      lookPad.classList.add('dragging');
+      updateLookFromClient(e.clientX);
+    });
+
+    lookPad.addEventListener('pointermove', (e) => {
+      if (lookPointerId !== e.pointerId) return;
+      e.preventDefault();
+      updateLookFromClient(e.clientX);
+    });
+
+    lookPad.addEventListener('pointerup', (e) => {
+      if (lookPointerId !== e.pointerId) return;
+      resetLook();
+    });
+
+    lookPad.addEventListener('pointercancel', (e) => {
+      if (lookPointerId !== e.pointerId) return;
+      resetLook();
+    });
+
+    lookPad.addEventListener('lostpointercapture', (e) => {
+      if (lookPointerId !== e.pointerId) return;
+      resetLook();
+    });
+  }
 
   const lowBtn = document.getElementById(`${prefix}-sim-low`);
   lowBtn?.addEventListener('click', () => {
@@ -1076,6 +1201,15 @@ function renderSearching(): void {
   `;
 
   document.getElementById('btn-rf')?.addEventListener('click', () => {
+    if (!state.easyMode && !usedEasyModeInDrill) {
+      showRfConfirmModal(true, () => {
+        state.easyMode = true;
+        usedEasyModeInDrill = true;
+        savePrefs();
+        render();
+      });
+      return;
+    }
     state.easyMode = !state.easyMode;
     if (state.easyMode) {
       usedEasyModeInDrill = true;
@@ -1221,20 +1355,28 @@ function renderResult(): void {
 
 // Keyboard controls for desktop Virtual Walk testing (WASD / Arrow keys / Space to probe)
 const keysDown = new Set<string>();
-function syncKeyboardSim(): void {
+const MOVE_KEYS = new Set(['KeyW', 'ArrowUp', 'KeyS', 'ArrowDown']);
+const TURN_KEYS = new Set(['KeyA', 'ArrowLeft', 'KeyD', 'ArrowRight']);
+function syncKeyboardSim(changedCode: string): void {
   if (state.activeMode !== 'simulated') return;
-  const fwd = (keysDown.has('KeyW') || keysDown.has('ArrowUp') ? 1 : 0) -
-              (keysDown.has('KeyS') || keysDown.has('ArrowDown') ? 1 : 0);
-  const turn = (keysDown.has('KeyA') || keysDown.has('ArrowLeft') ? 1 : 0) -
-               (keysDown.has('KeyD') || keysDown.has('ArrowRight') ? 1 : 0);
-  tracker.setSimInput(fwd, 0, turn);
+  if (MOVE_KEYS.has(changedCode)) {
+    const fwd =
+      (keysDown.has('KeyW') || keysDown.has('ArrowUp') ? 1 : 0) -
+      (keysDown.has('KeyS') || keysDown.has('ArrowDown') ? 1 : 0);
+    tracker.setSimMove(fwd, 0);
+  }
+  if (TURN_KEYS.has(changedCode)) {
+    const turn =
+      (keysDown.has('KeyA') || keysDown.has('ArrowLeft') ? 1 : 0) -
+      (keysDown.has('KeyD') || keysDown.has('ArrowRight') ? 1 : 0);
+    tracker.setSimTurn(turn);
+  }
 }
 
 window.addEventListener('keydown', (e) => {
+  if (document.getElementById('rf-confirm-overlay')) return;
   if (state.screen === 'setup' && state.setupView !== 'home' && e.key === 'Escape') {
-    state.setupView = 'home';
-    state.setupSlideDir = 'back';
-    render();
+    closeSetupSubscreen();
     return;
   }
   const isInteractiveTarget =
@@ -1246,17 +1388,58 @@ window.addEventListener('keydown', (e) => {
   }
   if (state.screen === 'searching' && state.activeMode === 'simulated' && e.code === 'KeyC') {
     if (e.repeat) return;
-    tracker.toggleSimLowHeight();
-    render();
+    const isLow = tracker.toggleSimLowHeight();
+    const lowBtn = document.getElementById('search-sim-low');
+    if (lowBtn) {
+      lowBtn.classList.toggle('active', isLow);
+      lowBtn.textContent = isLow ? 'Stand Up' : 'Crouch Low';
+    }
     return;
   }
+  if (e.repeat) return;
   keysDown.add(e.code);
-  syncKeyboardSim();
+  syncKeyboardSim(e.code);
 });
 window.addEventListener('keyup', (e) => {
   keysDown.delete(e.code);
-  syncKeyboardSim();
+  syncKeyboardSim(e.code);
 });
+
+// Horizontal swipe anywhere above the dock pans the camera left/right in Joystick mode
+let swipeLookPointerId: number | null = null;
+let swipeLookLastX = 0;
+
+appEl.addEventListener('pointerdown', (e) => {
+  if (state.activeMode !== 'simulated') return;
+  const inSimView =
+    state.screen === 'searching' || (state.screen === 'result' && state.resultCollapsed);
+  if (!inSimView) return;
+  if (
+    e.target instanceof Element &&
+    e.target.closest('button, input, select, textarea, .joystick-dock, .result-card, .hud-top')
+  ) {
+    return;
+  }
+  swipeLookPointerId = e.pointerId;
+  swipeLookLastX = e.clientX;
+  appEl.setPointerCapture(e.pointerId);
+});
+
+appEl.addEventListener('pointermove', (e) => {
+  if (swipeLookPointerId !== e.pointerId) return;
+  const dx = e.clientX - swipeLookLastX;
+  swipeLookLastX = e.clientX;
+  // Horizontal pan only (up/down ignored)
+  tracker.rotateSimYaw(-dx * 0.0065);
+});
+
+const clearSwipeLook = (e: PointerEvent) => {
+  if (swipeLookPointerId !== e.pointerId) return;
+  swipeLookPointerId = null;
+};
+appEl.addEventListener('pointerup', clearSwipeLook);
+appEl.addEventListener('pointercancel', clearSwipeLook);
+appEl.addEventListener('lostpointercapture', clearSwipeLook);
 
 async function boot(): Promise<void> {
   const status = await tracker.checkNativeSupport();

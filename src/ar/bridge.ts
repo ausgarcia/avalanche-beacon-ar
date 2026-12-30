@@ -162,6 +162,19 @@ export class TrackerController {
     this.simTurnRate = turnRate;
   }
 
+  setSimMove(forward: number, right: number): void {
+    this.simMoveForward = forward;
+    this.simMoveRight = right;
+  }
+
+  setSimTurn(turnRate: number): void {
+    this.simTurnRate = turnRate;
+  }
+
+  rotateSimYaw(dYawRad: number): void {
+    this.simYaw += dYawRad;
+  }
+
   nudgeSim(dxForward: number, dxRight: number, dYawRad: number): void {
     this.simYaw += dYawRad;
     const fx = -Math.sin(this.simYaw);
