@@ -270,6 +270,7 @@ function triggerProbe(): void {
     elapsedSec: probeResult.elapsedSec,
     grade: probeResult.grade,
   };
+  officialDrills = loadOfficialDrills();
   const updated = recordDrillIfOfficial(officialDrills, record, usedEasyModeInDrill);
   officialDrills = updated.history;
   lastProbeCounted = updated.counted;
@@ -890,6 +891,7 @@ function renderSetup(): void {
   });
 
   document.getElementById('btn-open-stats')?.addEventListener('click', () => {
+    officialDrills = loadOfficialDrills();
     confirmingStatsReset = false;
     state.setupView = 'stats';
     state.setupSlideDir = 'forward';
