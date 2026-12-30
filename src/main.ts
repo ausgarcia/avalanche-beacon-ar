@@ -973,6 +973,7 @@ function showRfConfirmModal(inDrill: boolean, onConfirm: () => void): void {
   `;
 
   const close = () => {
+    appEl.inert = false;
     window.removeEventListener('keydown', onKeyDown);
     overlayEl.remove();
   };
@@ -986,10 +987,13 @@ function showRfConfirmModal(inDrill: boolean, onConfirm: () => void): void {
   overlayEl.addEventListener('click', (e) => {
     if (e.target === overlayEl) close();
   });
+  appEl.inert = true;
   document.body.appendChild(overlayEl);
   window.addEventListener('keydown', onKeyDown);
 
-  document.getElementById('rf-modal-cancel')?.addEventListener('click', close);
+  const cancelBtn = document.getElementById('rf-modal-cancel');
+  cancelBtn?.addEventListener('click', close);
+  cancelBtn?.focus();
   document.getElementById('rf-modal-confirm')?.addEventListener('click', () => {
     close();
     onConfirm();
@@ -1370,6 +1374,7 @@ function syncKeyboardSim(changedCode: string): void {
 }
 
 window.addEventListener('keydown', (e) => {
+  if (document.getElementById('rf-confirm-overlay')) return;
   if (state.screen === 'setup' && state.setupView !== 'home' && e.key === 'Escape') {
     closeSetupSubscreen();
     return;
