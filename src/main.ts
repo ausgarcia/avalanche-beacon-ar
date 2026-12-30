@@ -24,9 +24,18 @@ import { renderBeaconFace } from './ui/beacons';
 import { renderDebriefRadarSVG } from './ui/radar';
 
 type Screen = 'setup' | 'searching' | 'result';
+type SetupSheet = 'none' | 'space' | 'beacon';
+
+interface DrillStats {
+  dateKey: string;
+  drillsToday: number;
+  lastProbeM: number | null;
+  lastGrade: ProbeResult['grade'] | null;
+}
 
 interface AppState {
   screen: Screen;
+  openSheet: SetupSheet;
   selectedPreset: SpacePresetId;
   customConfig: SpaceConfig;
   selectedBrand: BeaconBrandId;
@@ -40,8 +49,51 @@ interface AppState {
   resultCollapsed: boolean;
 }
 
+const PREFS_KEY = 'beaconar_prefs_v1';
+const STATS_KEY = 'beaconar_stats_v1';
+
+function todayDateKey(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function loadDrillStats(): DrillStats {
+  const today = todayDateKey();
+  try {
+    const raw = localStorage.getItem(STATS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<DrillStats>;
+      if (parsed.dateKey === today) {
+        return {
+          dateKey: today,
+          drillsToday: typeof parsed.drillsToday === 'number' ? parsed.drillsToday : 0,
+          lastProbeM: typeof parsed.lastProbeM === 'number' ? parsed.lastProbeM : null,
+          lastGrade:
+            parsed.lastGrade === 'strike' || parsed.lastGrade === 'close' || parsed.lastGrade === 'miss'
+              ? parsed.lastGrade
+              : null,
+        };
+      }
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return { dateKey: today, drillsToday: 0, lastProbeM: null, lastGrade: null };
+}
+
+function saveDrillStats(stats: DrillStats): void {
+  try {
+    localStorage.setItem(STATS_KEY, JSON.stringify(stats));
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+let drillStats: DrillStats = loadDrillStats();
+
 const state: AppState = {
   screen: 'setup',
+  openSheet: 'none',
   selectedPreset: 'coarse_fine',
   customConfig: {
     presetId: 'custom',
@@ -64,6 +116,57 @@ const state: AppState = {
   showEndField: true,
   resultCollapsed: false,
 };
+
+function loadSavedPrefs(): void {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    if (!raw) return;
+    const p = JSON.parse(raw) as Record<string, unknown>;
+    if (
+      typeof p.selectedPreset === 'string' &&
+      (p.selectedPreset === 'custom' || p.selectedPreset in SPACE_PRESETS)
+    ) {
+      state.selectedPreset = p.selectedPreset as SpacePresetId;
+    }
+    if (typeof p.selectedModel === 'string' && p.selectedModel in BEACON_MODELS) {
+      state.selectedModel = p.selectedModel as BeaconModelId;
+      state.selectedBrand = BEACON_MODELS[state.selectedModel].brandId;
+    }
+    if (typeof p.cameraPassthrough === 'boolean') state.cameraPassthrough = p.cameraPassthrough;
+    if (typeof p.easyMode === 'boolean') state.easyMode = p.easyMode;
+    if (p.customConfig && typeof p.customConfig === 'object') {
+      const c = p.customConfig as Partial<SpaceConfig>;
+      if (typeof c.widthM === 'number') state.customConfig.widthM = Math.max(3, Math.min(60, c.widthM));
+      if (typeof c.lengthM === 'number') state.customConfig.lengthM = Math.max(3, Math.min(60, c.lengthM));
+      if (typeof c.signalRangeM === 'number') state.customConfig.signalRangeM = Math.max(4, Math.min(70, c.signalRangeM));
+      const maxMin = getMaxValidMinSpawnDistance(state.customConfig.widthM, state.customConfig.lengthM);
+      if (typeof c.minSpawnDistanceM === 'number') {
+        state.customConfig.minSpawnDistanceM = Math.max(1.5, Math.min(maxMin, c.minSpawnDistanceM));
+      }
+    }
+  } catch {
+    // Ignore malformed prefs
+  }
+}
+
+function savePrefs(): void {
+  try {
+    localStorage.setItem(
+      PREFS_KEY,
+      JSON.stringify({
+        selectedPreset: state.selectedPreset,
+        selectedModel: state.selectedModel,
+        cameraPassthrough: state.cameraPassthrough,
+        easyMode: state.easyMode,
+        customConfig: state.customConfig,
+      })
+    );
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+loadSavedPrefs();
 
 const appEl = document.getElementById('app')!;
 const canvasEl = document.getElementById('ar-canvas') as HTMLCanvasElement;
@@ -95,6 +198,7 @@ async function startPractice(): Promise<void> {
   latestPose = null;
   latestReading = null;
   lowestReadingM = null;
+  state.openSheet = 'none';
   state.resultCollapsed = false;
 
   const mode = await tracker.start(state.preferredMode, handlePoseUpdate);
@@ -178,6 +282,14 @@ function handlePoseUpdate(pose: Pose6DoF): void {
 function triggerProbe(): void {
   if (!session || !isPoseTracked(latestPose)) return;
   probeResult = session.probe(latestPose);
+  const today = todayDateKey();
+  if (drillStats.dateKey !== today) {
+    drillStats = { dateKey: today, drillsToday: 0, lastProbeM: null, lastGrade: null };
+  }
+  drillStats.drillsToday += 1;
+  drillStats.lastProbeM = probeResult.horizontalErrorM;
+  drillStats.lastGrade = probeResult.grade;
+  saveDrillStats(drillStats);
   state.screen = 'result';
   state.resultCollapsed = false;
   audio.playProbeTone(probeResult.grade === 'strike');
@@ -193,6 +305,7 @@ async function returnToSetup(): Promise<void> {
   probeResult = null;
   latestPose = null;
   latestReading = null;
+  state.openSheet = 'none';
   state.screen = 'setup';
   setCameraBodyClass(false);
   overlay.render({
@@ -252,136 +365,273 @@ function render(): void {
   }
 }
 
+const HERO_PREVIEW_READING: BeaconReading = {
+  hasSignal: true,
+  displayDistanceM: 6.2,
+  trueSlantDistanceM: 6.2,
+  trueHorizontalDistanceM: 6.1,
+  fluxBearingRad: 0,
+  isUTurn: false,
+  isFineSearch: false,
+  signalStrength: 0.62,
+  beepIntervalMs: 520,
+};
+
+function formatGradeLabel(grade: ProbeResult['grade'] | null): string {
+  if (grade === 'strike') return 'Strike!';
+  if (grade === 'close') return 'Spiral Hit';
+  if (grade === 'miss') return 'Miss';
+  return '';
+}
+
 function renderSetup(): void {
   const nativeOk = tracker.isNativeSupported();
   const cfg = state.customConfig;
+  const activeSpace = getActiveSpaceConfig();
+  const activeModel = BEACON_MODELS[state.selectedModel];
+  const totalModels = Object.keys(BEACON_MODELS).length;
+  const spaceTitle =
+    state.selectedPreset === 'custom'
+      ? `Custom (${cfg.widthM} × ${cfg.lengthM} m)`
+      : activeSpace.label;
+  const spaceCompact = `${activeSpace.widthM} × ${activeSpace.lengthM} m • Min ${activeSpace.minSpawnDistanceM}m`;
+  const effectiveMode: TrackerMode = nativeOk ? state.preferredMode : 'simulated';
 
-  appEl.innerHTML = `
-    <div class="setup-screen">
-      <div class="app-header">
-        <div>
-          <h1 class="app-title">Beacon<span>AR</span></h1>
-          <p class="app-subtitle">Solo avalanche search trainer • 457 kHz dipole sim</p>
+  const lastProbeText =
+    drillStats.lastProbeM !== null
+      ? `Last probe: ${drillStats.lastProbeM.toFixed(2)} m (${formatGradeLabel(drillStats.lastGrade)})`
+      : 'Ready for your first drill today';
+  const drillsCountText = `${drillStats.drillsToday} ${drillStats.drillsToday === 1 ? 'drill' : 'drills'} today`;
+
+  const renderSpaceSheet = (): string => `
+    <div class="sheet-backdrop" id="sheet-backdrop">
+      <div class="bottom-sheet" role="dialog" aria-modal="true" aria-label="Select Open Space">
+        <div class="sheet-handle"></div>
+        <div class="sheet-header">
+          <div>
+            <div class="sheet-title">Open Space &amp; Fidelity</div>
+            <div class="sheet-sub">Scales spawn distance &amp; 457 kHz signal range</div>
+          </div>
+          <button class="sheet-done-btn" id="btn-close-sheet">Done</button>
         </div>
-        <span class="tracking-badge ${nativeOk ? '' : 'sim'}">
-          ${nativeOk ? 'ARCore Ready' : 'Sim Mode'}
-        </span>
-      </div>
-
-      <div class="section-label">1. Open Space &amp; Search Fidelity</div>
-      <div class="card-grid">
-        ${SPACE_PRESET_LIST.map(
-          (p) => `
-          <button class="choice-card ${state.selectedPreset === p.presetId ? 'selected' : ''}" data-preset="${p.presetId}">
-            <div class="choice-top">
-              <span class="choice-title">${p.label}</span>
-              <span class="choice-meta">Min ${p.minSpawnDistanceM}m • Range ${p.signalRangeM}m</span>
-            </div>
-            <div class="choice-sub">${p.fidelity} • Burial ${p.burialDepthMinM}–${p.burialDepthMaxM}m</div>
-          </button>`
-        ).join('')}
-        <button class="choice-card ${state.selectedPreset === 'custom' ? 'selected' : ''}" data-preset="custom">
-          <div class="choice-top">
-            <span class="choice-title" id="custom-card-title">Custom Space (${cfg.widthM} × ${cfg.lengthM} m)</span>
-            <span class="choice-meta" id="custom-card-meta">Min ${cfg.minSpawnDistanceM}m • Range ${cfg.signalRangeM}m</span>
-          </div>
-          <div class="choice-sub">Dial in exact park/yard dimensions and signal acquisition range</div>
-        </button>
-      </div>
-
-      ${
-        state.selectedPreset === 'custom'
-          ? `
-        <div class="custom-panel">
-          <div class="slider-row">
-            <div class="slider-head"><span>Width</span><strong id="val-width">${cfg.widthM} m</strong></div>
-            <input type="range" id="sl-width" min="3" max="60" step="1" value="${cfg.widthM}" />
-          </div>
-          <div class="slider-row">
-            <div class="slider-head"><span>Length (forward)</span><strong id="val-length">${cfg.lengthM} m</strong></div>
-            <input type="range" id="sl-length" min="3" max="60" step="1" value="${cfg.lengthM}" />
-          </div>
-          <div class="slider-row">
-            <div class="slider-head"><span>Min Spawn Distance</span><strong id="val-min">${cfg.minSpawnDistanceM} m</strong></div>
-            <input type="range" id="sl-min" min="1.5" max="${getMaxValidMinSpawnDistance(cfg.widthM, cfg.lengthM)}" step="0.5" value="${Math.min(cfg.minSpawnDistanceM, getMaxValidMinSpawnDistance(cfg.widthM, cfg.lengthM))}" />
-          </div>
-          <div class="slider-row">
-            <div class="slider-head"><span>Signal Acquisition Range</span><strong id="val-range">${cfg.signalRangeM} m</strong></div>
-            <input type="range" id="sl-range" min="4" max="70" step="1" value="${cfg.signalRangeM}" />
-          </div>
-        </div>`
-          : ''
-      }
-
-      <div class="section-label">2. Avalanche Beacon Brand &amp; Model</div>
-      <div class="brand-pills" role="tablist" aria-label="Beacon brand">
-        ${BEACON_BRANDS.map(
-          (b) => `
-          <button class="brand-pill ${state.selectedBrand === b.id ? 'active' : ''}" data-brand="${b.id}" role="tab" aria-selected="${state.selectedBrand === b.id}">
-            ${b.label}
-          </button>`
-        ).join('')}
-      </div>
-      ${(() => {
-        const brandModels = getModelsForBrand(state.selectedBrand);
-        return `<div class="model-grid ${brandModels.length === 1 ? 'single-col' : ''}">
-          ${brandModels
-            .map(
-              (m) => `
-            <button class="choice-card ${state.selectedModel === m.id ? 'selected' : ''}" data-model="${m.id}">
-              <div class="choice-title">
-                <span class="model-swatch swatch-${m.id}"></span>${m.name}
+        <div class="sheet-body">
+          <div class="card-grid">
+            ${SPACE_PRESET_LIST.map(
+              (p) => `
+              <button class="choice-card ${state.selectedPreset === p.presetId ? 'selected' : ''}" data-preset="${p.presetId}">
+                <div class="choice-top">
+                  <span class="choice-title">${p.label}</span>
+                  <span class="choice-meta">Min ${p.minSpawnDistanceM}m • Range ${p.signalRangeM}m</span>
+                </div>
+                <div class="choice-sub">${p.fidelity} • Burial ${p.burialDepthMinM}–${p.burialDepthMaxM}m</div>
+              </button>`
+            ).join('')}
+            <button class="choice-card ${state.selectedPreset === 'custom' ? 'selected' : ''}" data-preset="custom">
+              <div class="choice-top">
+                <span class="choice-title" id="custom-card-title">Custom Space (${cfg.widthM} × ${cfg.lengthM} m)</span>
+                <span class="choice-meta" id="custom-card-meta">Min ${cfg.minSpawnDistanceM}m • Range ${cfg.signalRangeM}m</span>
               </div>
-              <div class="choice-meta" style="margin-top:2px">${m.brand} • ${m.realRangeM}m spec</div>
-              <div class="choice-sub">${m.tagline}</div>
-            </button>`
-            )
-            .join('')}
-        </div>`;
-      })()}
-
-      <div class="mode-row">
-        <div class="mode-row-text">
-          <strong>Camera Pass-Through</strong>
-          Show live AR camera behind the beacon, or turn off for a solid high-contrast screen
-        </div>
-        <div class="seg-toggle">
-          <button id="cam-off" class="${!state.cameraPassthrough ? 'active' : ''}">Off</button>
-          <button id="cam-on" class="${state.cameraPassthrough ? 'active' : ''}">On</button>
-        </div>
-      </div>
-
-      <div class="mode-row">
-        <div class="mode-row-text">
-          <strong>Easy Mode (AR RF Field)</strong>
-          Reveal curved 457 kHz flux lines in AR as you move to see why beacons curve toward the target
-        </div>
-        <div class="seg-toggle">
-          <button id="easy-off" class="${!state.easyMode ? 'active' : ''}">Off</button>
-          <button id="easy-on" class="${state.easyMode ? 'active' : ''}">On</button>
-        </div>
-      </div>
-
-      <div class="mode-row">
-        <div class="mode-row-text">
-          <strong>Tracking Mode</strong>
-          ${nativeOk ? 'Use ARCore camera tracking outdoors or Virtual Walk at a desk' : tracker.getNativeReason() || 'Virtual Walk simulator active'}
-        </div>
-        <div class="seg-toggle">
-          <button id="mode-ar" class="${state.preferredMode === 'arcore' && nativeOk ? 'active' : ''}" ${nativeOk ? '' : 'disabled'}>ARCore</button>
-          <button id="mode-sim" class="${state.preferredMode === 'simulated' || !nativeOk ? 'active' : ''}">Sim</button>
+              <div class="choice-sub">Dial in exact park/yard dimensions and signal acquisition range</div>
+            </button>
+          </div>
+          ${
+            state.selectedPreset === 'custom'
+              ? `
+            <div class="custom-panel">
+              <div class="slider-row">
+                <div class="slider-head"><span>Width</span><strong id="val-width">${cfg.widthM} m</strong></div>
+                <input type="range" id="sl-width" min="3" max="60" step="1" value="${cfg.widthM}" />
+              </div>
+              <div class="slider-row">
+                <div class="slider-head"><span>Length (forward)</span><strong id="val-length">${cfg.lengthM} m</strong></div>
+                <input type="range" id="sl-length" min="3" max="60" step="1" value="${cfg.lengthM}" />
+              </div>
+              <div class="slider-row">
+                <div class="slider-head"><span>Min Spawn Distance</span><strong id="val-min">${cfg.minSpawnDistanceM} m</strong></div>
+                <input type="range" id="sl-min" min="1.5" max="${getMaxValidMinSpawnDistance(cfg.widthM, cfg.lengthM)}" step="0.5" value="${Math.min(cfg.minSpawnDistanceM, getMaxValidMinSpawnDistance(cfg.widthM, cfg.lengthM))}" />
+              </div>
+              <div class="slider-row">
+                <div class="slider-head"><span>Signal Acquisition Range</span><strong id="val-range">${cfg.signalRangeM} m</strong></div>
+                <input type="range" id="sl-range" min="4" max="70" step="1" value="${cfg.signalRangeM}" />
+              </div>
+            </div>`
+              : ''
+          }
         </div>
       </div>
-    </div>
-
-    <div class="setup-footer">
-      <button class="primary-btn" id="btn-start">SPAWN BEACON &amp; START SEARCH</button>
     </div>
   `;
+
+  const renderBeaconSheet = (): string => {
+    const brandModels = getModelsForBrand(state.selectedBrand);
+    return `
+      <div class="sheet-backdrop" id="sheet-backdrop">
+        <div class="bottom-sheet" role="dialog" aria-modal="true" aria-label="Select Avalanche Beacon">
+          <div class="sheet-handle"></div>
+          <div class="sheet-header">
+            <div>
+              <div class="sheet-title">Avalanche Beacon</div>
+              <div class="sheet-sub">Pick a brand, then choose a transceiver model</div>
+            </div>
+            <button class="sheet-done-btn" id="btn-close-sheet">Done</button>
+          </div>
+          <div class="sheet-body">
+            <div class="brand-pills" role="tablist" aria-label="Beacon brand">
+              ${BEACON_BRANDS.map(
+                (b) => `
+                <button class="brand-pill ${state.selectedBrand === b.id ? 'active' : ''}" data-brand="${b.id}" role="tab" aria-selected="${state.selectedBrand === b.id}">
+                  ${b.label}
+                </button>`
+              ).join('')}
+            </div>
+            <div class="model-grid ${brandModels.length === 1 ? 'single-col' : ''}">
+              ${brandModels
+                .map(
+                  (m) => `
+                <button class="choice-card ${state.selectedModel === m.id ? 'selected' : ''}" data-model="${m.id}">
+                  <div class="choice-title">
+                    <span class="model-swatch swatch-${m.id}"></span>${m.name}
+                  </div>
+                  <div class="choice-meta" style="margin-top:2px">${m.brand} • ${m.realRangeM}m spec</div>
+                  <div class="choice-sub">${m.tagline}</div>
+                </button>`
+                )
+                .join('')}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  };
+
+  appEl.innerHTML = `
+    <div class="setup-screen cockpit-screen">
+      <div class="cockpit-inner">
+        <div class="app-header cockpit-header">
+          <div class="brand-lockup">
+            <img src="/favicon.svg" alt="BeaconAR" class="app-logo" />
+            <h1 class="app-title">Beacon<span>AR</span></h1>
+          </div>
+          <span class="tracking-badge ${nativeOk ? 'ready' : 'sim'}">
+            ${nativeOk ? 'ARCore Ready' : 'Sim Mode'}
+          </span>
+        </div>
+
+        <div class="hero-kit-card">
+          <div class="hero-kit-top">
+            <div class="hero-beacon-slot" aria-hidden="true">
+              <div class="hero-beacon-scale">
+                ${renderBeaconFace(state.selectedModel, HERO_PREVIEW_READING, null)}
+              </div>
+            </div>
+            <div class="hero-kit-info">
+              <div class="hero-eyebrow">Active Drill Kit</div>
+              <div class="hero-model-name">${activeModel.name}</div>
+              <div class="hero-space-line">${spaceCompact}</div>
+              <div class="hero-badges">
+                <span class="kit-badge ${state.easyMode ? 'kit-badge-orange' : ''}">
+                  ${state.easyMode ? 'RF Easy On' : 'RF Off'}
+                </span>
+                <span class="kit-badge ${state.cameraPassthrough ? 'kit-badge-blue' : ''}">
+                  ${state.cameraPassthrough ? 'Cam On' : 'Solid BG'}
+                </span>
+              </div>
+            </div>
+          </div>
+          <button class="primary-btn cockpit-cta" id="btn-start">START PRACTICE DRILL</button>
+        </div>
+
+        <div class="cockpit-section-label">Customize Drill</div>
+        <div class="cockpit-rows">
+          <button class="cockpit-row-btn" id="btn-open-space">
+            <div class="cockpit-row-text">
+              <div class="cockpit-row-title">Open Space — ${spaceTitle}</div>
+              <div class="cockpit-row-sub">${activeSpace.fidelity} • Min ${activeSpace.minSpawnDistanceM}m • Range ${activeSpace.signalRangeM}m</div>
+            </div>
+            <span class="cockpit-row-chev" aria-hidden="true">›</span>
+          </button>
+
+          <button class="cockpit-row-btn" id="btn-open-beacon">
+            <div class="cockpit-row-text">
+              <div class="cockpit-row-title">Beacon — ${activeModel.name}</div>
+              <div class="cockpit-row-sub">${activeModel.brand} • ${BEACON_BRANDS.length} brands • ${totalModels} models</div>
+            </div>
+            <span class="cockpit-row-chev" aria-hidden="true">›</span>
+          </button>
+        </div>
+
+        <div class="cockpit-section-label">Quick Toggles</div>
+        <div class="quick-toggle-row">
+          <button class="quick-chip ${state.cameraPassthrough ? 'chip-dark' : ''}" id="btn-toggle-cam">
+            Cam: ${state.cameraPassthrough ? 'On' : 'Off'}
+          </button>
+          <button class="quick-chip ${state.easyMode ? 'chip-orange' : ''}" id="btn-toggle-rf">
+            RF Field: ${state.easyMode ? 'On' : 'Off'}
+          </button>
+          <button class="quick-chip ${effectiveMode === 'arcore' ? 'chip-blue' : ''}" id="btn-toggle-mode" ${nativeOk ? '' : 'title="ARCore unavailable in browser — using Virtual Walk Sim"'}>
+            Mode: ${effectiveMode === 'arcore' ? 'ARCore' : 'Sim'}
+          </button>
+        </div>
+
+        <div class="cockpit-stats-bar">
+          <span class="stats-last">${lastProbeText}</span>
+          <span class="stats-count">${drillsCountText}</span>
+        </div>
+      </div>
+
+      ${state.openSheet === 'space' ? renderSpaceSheet() : ''}
+      ${state.openSheet === 'beacon' ? renderBeaconSheet() : ''}
+    </div>
+  `;
+
+  document.getElementById('btn-start')?.addEventListener('click', () => {
+    void startPractice();
+  });
+
+  document.getElementById('btn-open-space')?.addEventListener('click', () => {
+    state.openSheet = 'space';
+    render();
+  });
+
+  document.getElementById('btn-open-beacon')?.addEventListener('click', () => {
+    state.openSheet = 'beacon';
+    render();
+  });
+
+  document.getElementById('btn-toggle-cam')?.addEventListener('click', () => {
+    state.cameraPassthrough = !state.cameraPassthrough;
+    savePrefs();
+    render();
+  });
+
+  document.getElementById('btn-toggle-rf')?.addEventListener('click', () => {
+    state.easyMode = !state.easyMode;
+    savePrefs();
+    render();
+  });
+
+  document.getElementById('btn-toggle-mode')?.addEventListener('click', () => {
+    if (!nativeOk) return;
+    state.preferredMode = state.preferredMode === 'arcore' ? 'simulated' : 'arcore';
+    render();
+  });
+
+  const closeSheet = () => {
+    state.openSheet = 'none';
+    render();
+  };
+
+  document.getElementById('btn-close-sheet')?.addEventListener('click', closeSheet);
+  document.getElementById('sheet-backdrop')?.addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) {
+      closeSheet();
+    }
+  });
 
   appEl.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.selectedPreset = btn.dataset.preset as SpacePresetId;
+      savePrefs();
       render();
     });
   });
@@ -393,6 +643,7 @@ function renderSetup(): void {
       if (models.length > 0 && !models.some((m) => m.id === state.selectedModel)) {
         state.selectedModel = models[0].id;
       }
+      savePrefs();
       render();
       if (focusTab) {
         appEl.querySelector<HTMLButtonElement>(`[data-brand="${brand}"]`)?.focus();
@@ -414,6 +665,7 @@ function renderSetup(): void {
     btn.addEventListener('click', () => {
       state.selectedModel = btn.dataset.model as BeaconModelId;
       state.selectedBrand = BEACON_MODELS[state.selectedModel].brandId;
+      savePrefs();
       render();
     });
   });
@@ -439,6 +691,7 @@ function renderSetup(): void {
     setText('val-range', `${c.signalRangeM} m`);
     setText('custom-card-title', `Custom Space (${c.widthM} × ${c.lengthM} m)`);
     setText('custom-card-meta', `Min ${c.minSpawnDistanceM}m • Range ${c.signalRangeM}m`);
+    savePrefs();
   };
 
   const bindSlider = (id: string, onChange: (v: number) => void) => {
@@ -452,35 +705,6 @@ function renderSetup(): void {
   bindSlider('sl-length', (v) => (state.customConfig.lengthM = v));
   bindSlider('sl-min', (v) => (state.customConfig.minSpawnDistanceM = v));
   bindSlider('sl-range', (v) => (state.customConfig.signalRangeM = v));
-
-  document.getElementById('cam-off')?.addEventListener('click', () => {
-    state.cameraPassthrough = false;
-    render();
-  });
-  document.getElementById('cam-on')?.addEventListener('click', () => {
-    state.cameraPassthrough = true;
-    render();
-  });
-
-  document.getElementById('easy-off')?.addEventListener('click', () => {
-    state.easyMode = false;
-    render();
-  });
-  document.getElementById('easy-on')?.addEventListener('click', () => {
-    state.easyMode = true;
-    render();
-  });
-  document.getElementById('mode-ar')?.addEventListener('click', () => {
-    state.preferredMode = 'arcore';
-    render();
-  });
-  document.getElementById('mode-sim')?.addEventListener('click', () => {
-    state.preferredMode = 'simulated';
-    render();
-  });
-  document.getElementById('btn-start')?.addEventListener('click', () => {
-    void startPractice();
-  });
 }
 
 function renderSearching(): void {
@@ -718,6 +942,11 @@ function syncKeyboardSim(): void {
 }
 
 window.addEventListener('keydown', (e) => {
+  if (state.screen === 'setup' && state.openSheet !== 'none' && e.key === 'Escape') {
+    state.openSheet = 'none';
+    render();
+    return;
+  }
   const isInteractiveTarget =
     e.target instanceof HTMLElement && Boolean(e.target.closest('button, input, select, textarea'));
   if (state.screen === 'searching' && e.code === 'Space' && !isInteractiveTarget) {
