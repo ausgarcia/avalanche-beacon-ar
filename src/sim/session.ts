@@ -627,10 +627,10 @@ export class SearchSession {
 
     this.markedIndices.add(index);
     this.burialProbes.push(record);
-    this.lowestReadingM = null;
 
     const remaining = this.transmitters.length - this.markedIndices.size;
     if (remaining > 0) {
+      this.lowestReadingM = null;
       return { finished: false, record, remaining };
     }
 
