@@ -441,6 +441,12 @@ export class SearchSession {
     this.companions.forEach((comp, idx) => {
       if (comp.phase === 'marked') return;
 
+      // Clear stale target reservation if the player marked this companion's burial
+      if (comp.targetIndex !== null && this.markedIndices.has(comp.targetIndex)) {
+        comp.targetIndex = null;
+        comp.phase = 'strip';
+      }
+
       // Check if companion detects any unmarked transmitter within signalRangeM
       let nearestIdx: number | null = null;
       let nearestDist = Infinity;
@@ -468,9 +474,9 @@ export class SearchSession {
 
       if (nearestIdx !== null) {
         const tx = this.transmitters[nearestIdx];
+        comp.targetIndex = nearestIdx;
         if (comp.phase === 'strip') {
           comp.phase = 'coarse';
-          comp.targetIndex = nearestIdx;
           const msg = `${comp.label}: Signal acquired (${Math.round(nearestDist)}m) — moving in!`;
           comp.lastCallout = msg;
           this.latestCallout = { text: msg, atMs: nowMs };
