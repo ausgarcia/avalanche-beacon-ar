@@ -1312,8 +1312,12 @@ window.addEventListener('keydown', (e) => {
   }
   if (state.screen === 'searching' && state.activeMode === 'simulated' && e.code === 'KeyC') {
     if (e.repeat) return;
-    tracker.toggleSimLowHeight();
-    render();
+    const isLow = tracker.toggleSimLowHeight();
+    const lowBtn = document.getElementById('search-sim-low');
+    if (lowBtn) {
+      lowBtn.classList.toggle('active', isLow);
+      lowBtn.textContent = isLow ? 'Stand Up' : 'Crouch Low';
+    }
     return;
   }
   if (e.repeat) return;
