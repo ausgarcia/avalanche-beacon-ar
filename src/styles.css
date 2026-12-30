@@ -456,7 +456,8 @@ body.ar-camera-live {
   flex-direction: column;
   justify-content: space-between;
   padding: calc(var(--safe-top) + 10px) 14px calc(var(--safe-bottom) + 14px);
-  pointer-events: none;
+  pointer-events: auto;
+  touch-action: none;
 }
 
 .search-screen.solid-backdrop {
@@ -2590,11 +2591,67 @@ button.cockpit-stats-bar:active {
 }
 
 .joy-side {
+  flex: 1;
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 6px;
-  min-width: 112px;
+  gap: 8px;
+  min-width: 146px;
+  max-width: 210px;
+}
+
+.look-pad {
+  position: relative;
+  height: 46px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #f8fafc 0%, #e2e8f0 100%);
+  border: 2px solid #64748b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+}
+
+.look-pad.dragging {
+  border-color: #0284c7;
+  cursor: grabbing;
+}
+
+.look-dir {
+  position: absolute;
+  font-size: 13px;
+  font-weight: 900;
+  color: #475569;
+  pointer-events: none;
+}
+
+.look-left { left: 11px; }
+.look-right { right: 11px; }
+
+.look-label {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #64748b;
+  pointer-events: none;
+}
+
+.look-knob {
+  position: absolute;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #0284c7, #0369a1);
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 3px 8px rgba(15, 23, 42, 0.25);
+  pointer-events: none;
+  transition: transform 0.08s ease-out;
+}
+
+.look-pad.dragging .look-knob {
+  transition: none;
 }
 
 .joy-height-btn {
