@@ -1280,20 +1280,27 @@ function renderResult(): void {
 
 // Keyboard controls for desktop Virtual Walk testing (WASD / Arrow keys / Space to probe)
 const keysDown = new Set<string>();
-function syncKeyboardSim(): void {
+const MOVE_KEYS = new Set(['KeyW', 'ArrowUp', 'KeyS', 'ArrowDown']);
+const TURN_KEYS = new Set(['KeyA', 'ArrowLeft', 'KeyD', 'ArrowRight']);
+function syncKeyboardSim(changedCode: string): void {
   if (state.activeMode !== 'simulated') return;
-  const fwd = (keysDown.has('KeyW') || keysDown.has('ArrowUp') ? 1 : 0) -
-              (keysDown.has('KeyS') || keysDown.has('ArrowDown') ? 1 : 0);
-  const turn = (keysDown.has('KeyA') || keysDown.has('ArrowLeft') ? 1 : 0) -
-               (keysDown.has('KeyD') || keysDown.has('ArrowRight') ? 1 : 0);
-  tracker.setSimInput(fwd, 0, turn);
+  if (MOVE_KEYS.has(changedCode)) {
+    const fwd =
+      (keysDown.has('KeyW') || keysDown.has('ArrowUp') ? 1 : 0) -
+      (keysDown.has('KeyS') || keysDown.has('ArrowDown') ? 1 : 0);
+    tracker.setSimMove(fwd, 0);
+  }
+  if (TURN_KEYS.has(changedCode)) {
+    const turn =
+      (keysDown.has('KeyA') || keysDown.has('ArrowLeft') ? 1 : 0) -
+      (keysDown.has('KeyD') || keysDown.has('ArrowRight') ? 1 : 0);
+    tracker.setSimTurn(turn);
+  }
 }
 
 window.addEventListener('keydown', (e) => {
   if (state.screen === 'setup' && state.setupView !== 'home' && e.key === 'Escape') {
-    state.setupView = 'home';
-    state.setupSlideDir = 'back';
-    render();
+    closeSetupSubscreen();
     return;
   }
   const isInteractiveTarget =
@@ -1309,12 +1316,13 @@ window.addEventListener('keydown', (e) => {
     render();
     return;
   }
+  if (e.repeat) return;
   keysDown.add(e.code);
-  syncKeyboardSim();
+  syncKeyboardSim(e.code);
 });
 window.addEventListener('keyup', (e) => {
   keysDown.delete(e.code);
-  syncKeyboardSim();
+  syncKeyboardSim(e.code);
 });
 
 // Horizontal swipe anywhere above the dock pans the camera left/right in Joystick mode
