@@ -939,6 +939,7 @@ function renderJoystickHTML(prefix: string): string {
 }
 
 function bindJoystick(prefix: string): void {
+  tracker.setSimInput(0, 0, 0);
   const pad = document.getElementById(`${prefix}-joy-pad`);
   const knob = document.getElementById(`${prefix}-joy-knob`);
   if (!pad || !knob) return;
@@ -1002,9 +1003,16 @@ function bindJoystick(prefix: string): void {
     resetStick();
   });
 
-  document.getElementById(`${prefix}-sim-low`)?.addEventListener('click', () => {
-    tracker.toggleSimLowHeight();
-    render();
+  pad.addEventListener('lostpointercapture', (e) => {
+    if (activePointerId !== e.pointerId) return;
+    resetStick();
+  });
+
+  const lowBtn = document.getElementById(`${prefix}-sim-low`);
+  lowBtn?.addEventListener('click', () => {
+    const isLow = tracker.toggleSimLowHeight();
+    lowBtn.classList.toggle('active', isLow);
+    lowBtn.textContent = isLow ? 'Stand Up' : 'Crouch Low';
   });
 }
 
