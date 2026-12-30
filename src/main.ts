@@ -59,6 +59,42 @@ let officialDrills: OfficialDrillRecord[] = loadOfficialDrills();
 let usedEasyModeInDrill = false;
 let lastProbeCounted = true;
 let confirmingStatsReset = false;
+let subscreenHistoryDepth = 0;
+
+function openSetupSubscreen(view: Exclude<SetupView, 'home'>): void {
+  if (state.setupView === 'home' && typeof window !== 'undefined' && window.history?.pushState) {
+    window.history.pushState({ beaconarSubscreen: view }, '');
+    subscreenHistoryDepth += 1;
+  }
+  state.setupView = view;
+  state.setupSlideDir = 'forward';
+  render();
+}
+
+function closeSetupSubscreen(): void {
+  confirmingStatsReset = false;
+  if (subscreenHistoryDepth > 0 && typeof window !== 'undefined' && window.history?.back) {
+    window.history.back();
+    return;
+  }
+  state.setupView = 'home';
+  state.setupSlideDir = 'back';
+  render();
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('popstate', () => {
+    if (subscreenHistoryDepth > 0) {
+      subscreenHistoryDepth -= 1;
+    }
+    if (state.screen === 'setup' && state.setupView !== 'home') {
+      confirmingStatsReset = false;
+      state.setupView = 'home';
+      state.setupSlideDir = 'back';
+      render();
+    }
+  });
+}
 
 const state: AppState = {
   screen: 'setup',
@@ -447,14 +483,8 @@ function renderSetup(): void {
   state.setupSlideDir = 'none';
 
   const bindBackToHome = () => {
-    const goHome = () => {
-      confirmingStatsReset = false;
-      state.setupView = 'home';
-      state.setupSlideDir = 'back';
-      render();
-    };
-    document.getElementById('btn-nav-back')?.addEventListener('click', goHome);
-    document.getElementById('btn-nav-done')?.addEventListener('click', goHome);
+    document.getElementById('btn-nav-back')?.addEventListener('click', closeSetupSubscreen);
+    document.getElementById('btn-nav-done')?.addEventListener('click', closeSetupSubscreen);
   };
 
   if (state.setupView === 'stats') {
@@ -642,11 +672,7 @@ function renderSetup(): void {
     `;
 
     bindBackToHome();
-    document.getElementById('btn-space-confirm')?.addEventListener('click', () => {
-      state.setupView = 'home';
-      state.setupSlideDir = 'back';
-      render();
-    });
+    document.getElementById('btn-space-confirm')?.addEventListener('click', closeSetupSubscreen);
     appEl.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((btn) => {
       btn.addEventListener('click', () => {
         state.selectedPreset = btn.dataset.preset as SpacePresetId;
@@ -745,11 +771,7 @@ function renderSetup(): void {
     `;
 
     bindBackToHome();
-    document.getElementById('btn-beacon-confirm')?.addEventListener('click', () => {
-      state.setupView = 'home';
-      state.setupSlideDir = 'back';
-      render();
-    });
+    document.getElementById('btn-beacon-confirm')?.addEventListener('click', closeSetupSubscreen);
     appEl.querySelectorAll<HTMLButtonElement>('[data-brand]').forEach((btn, idx, list) => {
       const selectBrand = (brand: BeaconBrandId, focusTab: boolean) => {
         state.selectedBrand = brand;
@@ -879,23 +901,17 @@ function renderSetup(): void {
   });
 
   document.getElementById('btn-open-space')?.addEventListener('click', () => {
-    state.setupView = 'space';
-    state.setupSlideDir = 'forward';
-    render();
+    openSetupSubscreen('space');
   });
 
   document.getElementById('btn-open-beacon')?.addEventListener('click', () => {
-    state.setupView = 'beacon';
-    state.setupSlideDir = 'forward';
-    render();
+    openSetupSubscreen('beacon');
   });
 
   document.getElementById('btn-open-stats')?.addEventListener('click', () => {
     officialDrills = loadOfficialDrills();
     confirmingStatsReset = false;
-    state.setupView = 'stats';
-    state.setupSlideDir = 'forward';
-    render();
+    openSetupSubscreen('stats');
   });
 
   document.getElementById('btn-toggle-cam')?.addEventListener('click', () => {
