@@ -41,7 +41,14 @@ export type BeaconBrandId =
   | 'arva'
   | 'analog';
 
-export type SpacePresetId = 'fine' | 'coarse_fine' | 'full' | 'custom';
+export type SpacePresetId =
+  | 'fine'
+  | 'coarse_fine'
+  | 'full'
+  | 'strip_50'
+  | 'strip_100'
+  | 'strip_200'
+  | 'custom';
 
 export interface SpaceConfig {
   presetId: SpacePresetId;
@@ -54,6 +61,18 @@ export interface SpaceConfig {
   signalRangeM: number;
   burialDepthMinM: number;
   burialDepthMaxM: number;
+  /** Recommended parallel strip width in meters for larger debris fields */
+  stripWidthM?: number;
+  /** Recommended tracker mode for this space size */
+  recommendedMode?: 'arcore' | 'joystick' | 'either';
+}
+
+export type BurialCount = 1 | 2 | 3;
+export type SearcherCount = 1 | 2 | 3;
+
+export interface ScenarioConfig {
+  burialCount: BurialCount;
+  searcherCount: SearcherCount;
 }
 
 export interface BeaconModelSpec {
@@ -99,6 +118,8 @@ export interface BeaconReading {
   isFineSearch: boolean;
   /** Normalized signal strength 0..1 */
   signalStrength: number;
+  /** True when the receiver is stationary (no flux change — move/sweep beacon to update) */
+  isStationary?: boolean;
   /** Recommended beep interval in ms (null if no signal) */
   beepIntervalMs: number | null;
 }
@@ -115,6 +136,30 @@ export interface DiscoveredFieldSample {
   segment: Vec3[];
 }
 
+export interface BurialProbeRecord {
+  transmitterIndex: number;
+  probePosition: Vec3;
+  transmitter: SpawnedTransmitter;
+  horizontalErrorM: number;
+  slantErrorM: number;
+  grade: ProbeGrade;
+  markedAtSec: number;
+}
+
+export type CompanionPhase = 'strip' | 'coarse' | 'fine' | 'marked';
+
+export interface CompanionSearcher {
+  id: number;
+  label: string;
+  laneXOffsetM: number;
+  position: Vec3;
+  headingRad: number;
+  phase: CompanionPhase;
+  targetIndex: number | null;
+  lastCallout: string | null;
+  breadcrumbs: Vec3[];
+}
+
 export interface ProbeResult {
   probePosition: Vec3;
   transmitter: SpawnedTransmitter;
@@ -127,4 +172,10 @@ export interface ProbeResult {
   lowestReadingM: number | null;
   breadcrumbs: Vec3[];
   discoveredFieldSamples: DiscoveredFieldSample[];
+  /** Present in multi-burial scenarios: all spawned transmitters */
+  allTransmitters?: SpawnedTransmitter[];
+  /** Present in multi-burial scenarios: per-burial probe/mark records */
+  burialProbes?: BurialProbeRecord[];
+  /** Present in multi-searcher scenarios: companion rescuer states and trails */
+  companions?: CompanionSearcher[];
 }

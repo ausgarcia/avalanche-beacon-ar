@@ -36,7 +36,8 @@ export class TrackerController {
   // Simulated walker state (right-handed Y-up: +X right, -Z forward)
   private simX = 0;
   private simY = 1.25;
-  private simLowHeight = false;
+  private simBracketMode = false;
+  private simBaseWalkSpeed = 2.4; // m/s in standard walk/strip mode
   private simZ = 0;
   private simYaw = 0; // radians, 0 = looking along -Z, positive = turning left (CCW around +Y)
   private simPitch = -0.28; // slight downward tilt to view ground in AR canvas
@@ -139,27 +140,49 @@ export class TrackerController {
   resetSimulatedPose(): void {
     this.simX = 0;
     this.simY = 1.25;
-    this.simLowHeight = false;
+    this.simBracketMode = false;
     this.simZ = 0;
     this.simYaw = 0;
     this.simPitch = -0.28;
   }
 
-  toggleSimLowHeight(): boolean {
-    this.simLowHeight = !this.simLowHeight;
-    this.simY = this.simLowHeight ? 0.15 : 1.25;
-    this.simPitch = this.simLowHeight ? -0.1 : -0.28;
-    return this.simLowHeight;
+  setSimBaseWalkSpeed(speedMps: number): void {
+    this.simBaseWalkSpeed = Math.max(1.2, Math.min(7.5, speedMps));
   }
 
-  isSimLowHeight(): boolean {
-    return this.simLowHeight;
+  setSimBracketMode(active: boolean): boolean {
+    this.simBracketMode = active;
+    this.simY = this.simBracketMode ? 0.15 : 1.25;
+    this.simPitch = this.simBracketMode ? -0.14 : -0.28;
+    // Clear any held turn/move inputs when switching control schemes
+    this.simMoveForward = 0;
+    this.simMoveRight = 0;
+    this.simTurnRate = 0;
+    return this.simBracketMode;
+  }
+
+  toggleSimBracketMode(): boolean {
+    return this.setSimBracketMode(!this.simBracketMode);
+  }
+
+  isSimBracketMode(): boolean {
+    return this.simBracketMode;
+  }
+
+  /** Precision orthogonal micro-step in meters along the locked heading axes */
+  bracketStep(dxForwardM: number, dxRightM: number): void {
+    const fx = -Math.sin(this.simYaw);
+    const fz = -Math.cos(this.simYaw);
+    const rx = Math.cos(this.simYaw);
+    const rz = -Math.sin(this.simYaw);
+    this.simX += fx * dxForwardM + rx * dxRightM;
+    this.simZ += fz * dxForwardM + rz * dxRightM;
   }
 
   setSimInput(forward: number, right: number, turnRate: number): void {
     this.simMoveForward = forward;
     this.simMoveRight = right;
-    this.simTurnRate = turnRate;
+    this.simTurnRate = this.simBracketMode ? 0 : turnRate;
   }
 
   setSimMove(forward: number, right: number): void {
@@ -168,15 +191,19 @@ export class TrackerController {
   }
 
   setSimTurn(turnRate: number): void {
-    this.simTurnRate = turnRate;
+    this.simTurnRate = this.simBracketMode ? 0 : turnRate;
   }
 
   rotateSimYaw(dYawRad: number): void {
+    // Heading is locked during Bracket Search so transceiver orientation stays constant
+    if (this.simBracketMode) return;
     this.simYaw += dYawRad;
   }
 
   nudgeSim(dxForward: number, dxRight: number, dYawRad: number): void {
-    this.simYaw += dYawRad;
+    if (!this.simBracketMode) {
+      this.simYaw += dYawRad;
+    }
     const fx = -Math.sin(this.simYaw);
     const fz = -Math.cos(this.simYaw);
     const rx = Math.cos(this.simYaw);
@@ -186,8 +213,8 @@ export class TrackerController {
   }
 
   private stepSimulator(dt: number): void {
-    const walkSpeed = 2.4; // m/s
-    const yawSpeed = 1.8; // rad/s
+    const walkSpeed = this.simBracketMode ? 0.55 : this.simBaseWalkSpeed;
+    const yawSpeed = this.simBracketMode ? 0 : 1.75; // rad/s (locked in Bracket Search)
     this.simYaw += this.simTurnRate * yawSpeed * dt;
     const fx = -Math.sin(this.simYaw);
     const fz = -Math.cos(this.simYaw);
@@ -218,7 +245,7 @@ export class TrackerController {
     const aspect = typeof window !== 'undefined' && window.innerHeight > 0
       ? window.innerWidth / window.innerHeight
       : 0.5625;
-    const projectionMatrix = buildPerspectiveMatrix((62 * Math.PI) / 180, aspect, 0.1, 120);
+    const projectionMatrix = buildPerspectiveMatrix((62 * Math.PI) / 180, aspect, 0.1, 350);
 
     return {
       position: { x: this.simX, y: this.simY, z: this.simZ },

@@ -1,6 +1,13 @@
 import { generateDipoleFieldLoops } from '../sim/dipole';
 import type { SearchAreaBounds } from '../sim/session';
-import type { DiscoveredFieldSample, Pose6DoF, ProbeResult, Vec3 } from '../sim/types';
+import type {
+  BurialProbeRecord,
+  CompanionSearcher,
+  DiscoveredFieldSample,
+  Pose6DoF,
+  ProbeResult,
+  Vec3,
+} from '../sim/types';
 
 interface ScreenPt {
   x: number;
@@ -82,6 +89,8 @@ export class AROverlayRenderer {
     liveFluxSegment?: { points: Vec3[]; tangent: Vec3; center: Vec3 } | null;
     showEndField?: boolean;
     solidBackdrop?: boolean;
+    companions?: readonly CompanionSearcher[];
+    markedProbes?: readonly BurialProbeRecord[];
   }): void {
     this.resize();
     const w = this.canvas.clientWidth || window.innerWidth;
@@ -136,6 +145,16 @@ export class AROverlayRenderer {
     // Draw breadcrumbs after probing (or subtle trail in sim)
     if (opts.probeResult || opts.isSimulated) {
       this.drawBreadcrumbs(opts.breadcrumbs, project, opts.probeResult ? 0.85 : 0.35);
+    }
+
+    // Draw companion rescuers & their strip trails in multi-searcher scenarios
+    if (opts.companions && opts.companions.length > 0) {
+      this.drawCompanions(opts.companions, project);
+    }
+
+    // Draw already-marked burial probe pins during multi-burial search
+    if (!opts.probeResult && opts.markedProbes && opts.markedProbes.length > 0) {
+      this.drawMarkedProbes(opts.markedProbes, project);
     }
 
     // Draw revealed buried beacon + probe pin + error line after probing
@@ -259,7 +278,8 @@ export class AROverlayRenderer {
     ctx.strokeStyle = 'rgba(15, 23, 42, 0.14)';
     ctx.lineWidth = 1;
 
-    const step = area.widthM > 20 ? 5 : area.widthM > 8 ? 2 : 1;
+    const maxDim = Math.max(area.widthM, area.lengthM);
+    const step = maxDim > 120 ? 20 : maxDim > 60 ? 10 : maxDim > 20 ? 5 : maxDim > 8 ? 2 : 1;
     const halfW = area.widthM / 2;
 
     const pt = (rOff: number, fOff: number): Vec3 => ({
@@ -308,11 +328,130 @@ export class AROverlayRenderer {
     ctx.restore();
   }
 
-  private drawProbeReveal(result: ProbeResult, project: (p: Vec3) => ScreenPt): void {
+  private drawCompanions(
+    companions: readonly CompanionSearcher[],
+    project: (p: Vec3) => ScreenPt
+  ): void {
     const ctx = this.ctx;
-    const txSurf = result.transmitter.surfacePosition;
-    const txBuried = result.transmitter.position;
-    const probe = result.probePosition;
+    ctx.save();
+    for (const comp of companions) {
+      // Draw companion strip trail
+      if (comp.breadcrumbs.length >= 2) {
+        ctx.strokeStyle = 'rgba(13, 148, 136, 0.55)';
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([5, 4]);
+        for (let i = 0; i < comp.breadcrumbs.length - 1; i++) {
+          this.drawClippedSegment(comp.breadcrumbs[i], comp.breadcrumbs[i + 1], project);
+        }
+        ctx.setLineDash([]);
+      }
+
+      // Companion rescuer 3D marker pole + badge
+      const basePt = project(comp.position);
+      const headPt = project({ x: comp.position.x, y: comp.position.y + 1.45, z: comp.position.z });
+      if (basePt.visible) {
+        if (headPt.visible) {
+          ctx.strokeStyle = '#0d9488';
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.moveTo(basePt.x, basePt.y);
+          ctx.lineTo(headPt.x, headPt.y);
+          ctx.stroke();
+        }
+        const pt = headPt.visible ? headPt : basePt;
+        ctx.fillStyle = comp.phase === 'marked' ? '#16a34a' : '#0d9488';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        const phaseTxt =
+          comp.phase === 'marked'
+            ? 'PROBING'
+            : comp.phase === 'fine'
+            ? 'FINE'
+            : comp.phase === 'coarse'
+            ? 'SIGNAL'
+            : 'STRIP';
+        this.drawLabel(pt.x, pt.y - 18, `${comp.label} • ${phaseTxt}`, '#0d9488');
+      }
+    }
+    ctx.restore();
+  }
+
+  private drawMarkedProbes(
+    probes: readonly BurialProbeRecord[],
+    project: (p: Vec3) => ScreenPt
+  ): void {
+    const ctx = this.ctx;
+    ctx.save();
+    for (const rec of probes) {
+      const pBase = project(rec.probePosition);
+      const pTop = project({ x: rec.probePosition.x, y: rec.probePosition.y + 1.0, z: rec.probePosition.z });
+      if (pBase.visible) {
+        if (pTop.visible) {
+          ctx.strokeStyle = '#16a34a';
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.moveTo(pBase.x, pBase.y);
+          ctx.lineTo(pTop.x, pTop.y);
+          ctx.stroke();
+        }
+        ctx.fillStyle = '#16a34a';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(pBase.x, pBase.y, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        this.drawLabel(
+          pBase.x,
+          (pTop.visible ? pTop.y : pBase.y) - 14,
+          `MARKED #${rec.transmitterIndex + 1} (${rec.horizontalErrorM.toFixed(2)}m)`,
+          '#16a34a'
+        );
+      }
+    }
+    ctx.restore();
+  }
+
+  private drawProbeReveal(result: ProbeResult, project: (p: Vec3) => ScreenPt): void {
+    if (result.burialProbes && result.burialProbes.length > 1) {
+      for (const rec of result.burialProbes) {
+        this.drawSingleProbeReveal(
+          rec.probePosition,
+          rec.transmitter,
+          rec.horizontalErrorM,
+          `BEACON #${rec.transmitterIndex + 1}`,
+          `PROBE #${rec.transmitterIndex + 1}`,
+          project
+        );
+      }
+      return;
+    }
+    this.drawSingleProbeReveal(
+      result.probePosition,
+      result.transmitter,
+      result.horizontalErrorM,
+      `BEACON (${result.transmitter.burialDepthM.toFixed(1)}m deep)`,
+      'YOUR PROBE',
+      project
+    );
+  }
+
+  private drawSingleProbeReveal(
+    probe: Vec3,
+    transmitter: ProbeResult['transmitter'],
+    horizontalErrorM: number,
+    beaconLabel: string,
+    probeLabel: string,
+    project: (p: Vec3) => ScreenPt
+  ): void {
+    const ctx = this.ctx;
+    const txSurf = transmitter.surfacePosition;
+    const txBuried = transmitter.position;
 
     const pSurf = project(txSurf);
     const pBuried = project(txBuried);
@@ -357,12 +496,7 @@ export class AROverlayRenderer {
       ctx.fill();
       ctx.stroke();
 
-      this.drawLabel(
-        beaconPt.x,
-        beaconPt.y - 28,
-        `BEACON (${result.transmitter.burialDepthM.toFixed(1)}m deep)`,
-        '#f97316'
-      );
+      this.drawLabel(beaconPt.x, beaconPt.y - 28, beaconLabel, '#f97316');
     }
 
     // Probe pin pole
@@ -383,14 +517,14 @@ export class AROverlayRenderer {
       ctx.fill();
       ctx.stroke();
 
-      this.drawLabel(pProbe.x, (pProbeTop.visible ? pProbeTop.y : pProbe.y) - 16, 'YOUR PROBE', '#38bdf8');
+      this.drawLabel(pProbe.x, (pProbeTop.visible ? pProbeTop.y : pProbe.y) - 16, probeLabel, '#38bdf8');
     }
 
     // Midpoint distance label
     if (pSurf.visible && pProbe.visible) {
       const mx = (pSurf.x + pProbe.x) / 2;
       const my = (pSurf.y + pProbe.y) / 2;
-      this.drawLabel(mx, my - 10, `${result.horizontalErrorM.toFixed(2)} m off`, '#facc15');
+      this.drawLabel(mx, my - 10, `${horizontalErrorM.toFixed(2)} m off`, '#facc15');
     }
 
     ctx.restore();

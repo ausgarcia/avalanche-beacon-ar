@@ -19,34 +19,45 @@ function getFiveSegmentIndex(bearingRad: number): number {
   return 2;
 }
 
+export interface BeaconMultiInfo {
+  total: number;
+  unmarked: number;
+  marked: number;
+}
+
 export function renderBeaconFace(
   modelId: BeaconModelId,
   reading: BeaconReading,
-  lowestReadingM: number | null
+  lowestReadingM: number | null,
+  multiInfo?: BeaconMultiInfo
 ): string {
   switch (modelId) {
     case 'barryvox':
-      return renderBarryvox(reading, lowestReadingM);
+      return renderBarryvox(reading, lowestReadingM, multiInfo);
     case 'barryvox_s2':
-      return renderBarryvoxS2(reading, lowestReadingM);
+      return renderBarryvoxS2(reading, lowestReadingM, multiInfo);
     case 'tracker4':
-      return renderTracker4(reading, lowestReadingM);
+      return renderTracker4(reading, lowestReadingM, multiInfo);
     case 'reconx':
-      return renderReconX(reading, lowestReadingM);
+      return renderReconX(reading, lowestReadingM, multiInfo);
     case 'pieps_pro_ips':
-      return renderPiepsProIPS(reading, lowestReadingM);
+      return renderPiepsProIPS(reading, lowestReadingM, multiInfo);
     case 'diract':
-      return renderDiract(reading, lowestReadingM);
+      return renderDiract(reading, lowestReadingM, multiInfo);
     case 'ortovox_3plus':
-      return renderOrtovox3Plus(reading, lowestReadingM);
+      return renderOrtovox3Plus(reading, lowestReadingM, multiInfo);
     case 'arva_neo':
-      return renderArvaNeo(reading, lowestReadingM);
+      return renderArvaNeo(reading, lowestReadingM, multiInfo);
     case 'analog_f1':
       return renderAnalogF1(reading);
   }
 }
 
-function renderBarryvox(reading: BeaconReading, lowestReadingM: number | null): string {
+function renderBarryvox(
+  reading: BeaconReading,
+  lowestReadingM: number | null,
+  multiInfo?: BeaconMultiInfo
+): string {
   const deg = Math.round((reading.fluxBearingRad * 180) / Math.PI);
   const distStr = formatDist(reading.displayDistanceM);
   const bars = reading.hasSignal ? Math.max(1, Math.ceil(reading.signalStrength * 4)) : 0;
@@ -56,7 +67,7 @@ function renderBarryvox(reading: BeaconReading, lowestReadingM: number | null): 
     centerGraphic = `
       <div class="bv-nosig">
         <div class="bv-sweep"></div>
-        <div class="bv-nosig-text">SEARCHING 457 kHz</div>
+        <div class="bv-nosig-text">${reading.isStationary ? 'MOVE BEACON (FLUX)' : 'SEARCHING 457 kHz'}</div>
         <div class="bv-nosig-sub">Walk search strip</div>
       </div>`;
   } else if (reading.isFineSearch) {
@@ -110,21 +121,33 @@ function renderBarryvox(reading: BeaconReading, lowestReadingM: number | null): 
         </div>
         <div class="bv-footer">
           <span>${lowestReadingM !== null ? `MIN ${lowestReadingM.toFixed(1)}m` : '457 kHz'}</span>
-          <span>1 TARGET</span>
+          <span>${
+            multiInfo && multiInfo.total > 1
+              ? `${multiInfo.unmarked} LEFT${multiInfo.marked > 0 ? ` • ${multiInfo.marked}✓` : ''}`
+              : '1 TARGET'
+          }</span>
         </div>
       </div>
       <div class="bv-orange-bar"></div>
     </div>`;
 }
 
-function renderTracker4(reading: BeaconReading, lowestReadingM: number | null): string {
-  const seg = reading.hasSignal && !reading.isFineSearch && !reading.isUTurn
-    ? getFiveSegmentIndex(reading.fluxBearingRad)
-    : null;
-  const distStr = reading.hasSignal ? formatDist(reading.displayDistanceM) : 'SP';
+function renderTracker4(
+  reading: BeaconReading,
+  lowestReadingM: number | null,
+  multiInfo?: BeaconMultiInfo
+): string {
+  // Real BCA Tracker 4: below 2.0m (fine/bracket search), ALL 5 directional LEDs turn OFF —
+  // only the red 7-segment distance readout remains. In coarse search, only a single directional
+  // LED lights (never both outer sideways arrows simultaneously).
+  const seg =
+    reading.hasSignal && !reading.isFineSearch
+      ? getFiveSegmentIndex(reading.fluxBearingRad)
+      : null;
+  const distStr = reading.hasSignal ? formatDist(reading.displayDistanceM) : reading.isStationary ? '--' : 'SP';
 
   const ledArrow = (idx: number, symbol: string, cls: string) => {
-    const active = seg === idx || (reading.isUTurn && (idx === -2 || idx === 2));
+    const active = seg === idx;
     return `<span class="t4-led ${cls} ${active ? 'on' : ''}">${symbol}</span>`;
   };
 
@@ -147,11 +170,13 @@ function renderTracker4(reading: BeaconReading, lowestReadingM: number | null): 
           <span class="t4-status">
             ${
               !reading.hasSignal
-                ? 'SIGNAL SEARCH'
+                ? reading.isStationary
+                  ? 'MOVE BEACON (FLUX)'
+                  : 'SIGNAL SEARCH'
                 : reading.isFineSearch
                 ? 'FINE SEARCH — BRACKET'
                 : reading.isUTurn
-                ? 'TURN AROUND'
+                ? 'DISTANCE RISING — TURN'
                 : 'FOLLOW FLUX LINE'
             }
           </span>
@@ -160,12 +185,20 @@ function renderTracker4(reading: BeaconReading, lowestReadingM: number | null): 
       </div>
       <div class="t4-bottom-strip">
         <span class="t4-badge-dot"></span>
-        <span>457 kHz DIGITAL</span>
+        <span>${
+          multiInfo && multiInfo.total > 1
+            ? `MULTI • ${multiInfo.unmarked} LEFT${multiInfo.marked > 0 ? ` (${multiInfo.marked} MARKED)` : ''}`
+            : '457 kHz DIGITAL'
+        }</span>
       </div>
     </div>`;
 }
 
-function renderReconX(reading: BeaconReading, lowestReadingM: number | null): string {
+function renderReconX(
+  reading: BeaconReading,
+  lowestReadingM: number | null,
+  multiInfo?: BeaconMultiInfo
+): string {
   const seg = reading.hasSignal && !reading.isFineSearch && !reading.isUTurn
     ? getFiveSegmentIndex(reading.fluxBearingRad)
     : null;
@@ -183,7 +216,13 @@ function renderReconX(reading: BeaconReading, lowestReadingM: number | null): st
       <div class="rx-lcd">
         <div class="rx-status-row">
           <span>SEARCH</span>
-          <span>${reading.hasSignal ? 'LOCK' : 'SCAN'}</span>
+          <span>${
+            multiInfo && multiInfo.total > 1
+              ? `${multiInfo.unmarked}/${multiInfo.total} LOCK`
+              : reading.hasSignal
+              ? 'LOCK'
+              : 'SCAN'
+          }</span>
         </div>
         <div class="rx-arc">
           ${arcItem(-2, '↖')}
@@ -197,7 +236,7 @@ function renderReconX(reading: BeaconReading, lowestReadingM: number | null): st
             ? `<div class="rx-uturn">↻ TURN 180°</div>`
             : reading.isFineSearch
             ? `<div class="rx-fine-banner">✚ PINPOINT LOWEST</div>`
-            : `<div class="rx-fine-banner muted">${reading.hasSignal ? 'COARSE SEARCH' : 'NO SIGNAL'}</div>`
+            : `<div class="rx-fine-banner muted">${reading.hasSignal ? 'COARSE SEARCH' : reading.isStationary ? 'MOVE BEACON' : 'NO SIGNAL'}</div>`
         }
         <div class="rx-dist-wrap">
           <span class="rx-dist">${distStr}</span>
@@ -211,7 +250,11 @@ function renderReconX(reading: BeaconReading, lowestReadingM: number | null): st
     </div>`;
 }
 
-function renderDiract(reading: BeaconReading, lowestReadingM: number | null): string {
+function renderDiract(
+  reading: BeaconReading,
+  lowestReadingM: number | null,
+  multiInfo?: BeaconMultiInfo
+): string {
   const deg = Math.round((reading.fluxBearingRad * 180) / Math.PI);
   const distStr = formatDist(reading.displayDistanceM);
   const voiceCue = getDiractVoicePhrase(reading).toUpperCase();
@@ -240,14 +283,24 @@ function renderDiract(reading: BeaconReading, lowestReadingM: number | null): st
           </div>
         </div>
         <div class="dr-footer">
-          <span>${reading.isFineSearch ? 'BRACKET TO SURFACE' : '360° SMART ANTENNA'}</span>
+          <span>${
+            multiInfo && multiInfo.total > 1
+              ? `${multiInfo.unmarked} BURIAL${multiInfo.unmarked === 1 ? '' : 'S'} LEFT`
+              : reading.isFineSearch
+              ? 'BRACKET TO SURFACE'
+              : '360° SMART ANTENNA'
+          }</span>
           <span>${lowestReadingM !== null ? `MIN ${lowestReadingM.toFixed(1)}m` : ''}</span>
         </div>
       </div>
     </div>`;
 }
 
-function renderBarryvoxS2(reading: BeaconReading, lowestReadingM: number | null): string {
+function renderBarryvoxS2(
+  reading: BeaconReading,
+  lowestReadingM: number | null,
+  multiInfo?: BeaconMultiInfo
+): string {
   const deg = Math.round((reading.fluxBearingRad * 180) / Math.PI);
   const distStr = formatDist(reading.displayDistanceM);
   const bars = reading.hasSignal ? Math.max(1, Math.ceil(reading.signalStrength * 4)) : 0;
@@ -308,15 +361,16 @@ function renderBarryvoxS2(reading: BeaconReading, lowestReadingM: number | null)
         </div>
         <div class="s2-body">
           <div class="s2-list">
-            <div class="s2-victim ${reading.hasSignal ? 'active' : ''}">
-              <span class="s2-v-icon">●</span>
-              <span>#1</span>
-              <span class="s2-v-dist">${reading.hasSignal ? distStr : '--'}</span>
-            </div>
-            <div class="s2-victim muted">
-              <span class="s2-v-icon">○</span>
-              <span>MARK</span>
-            </div>
+            ${Array.from({ length: multiInfo?.total ?? 1 }, (_, i) => {
+              const isMarked = multiInfo ? i < multiInfo.marked : false;
+              const isActive = !isMarked && i === (multiInfo?.marked ?? 0);
+              return `
+                <div class="s2-victim ${isActive && reading.hasSignal ? 'active' : isMarked ? 'muted' : ''}">
+                  <span class="s2-v-icon">${isMarked ? '✓' : isActive ? '●' : '○'}</span>
+                  <span>#${i + 1}</span>
+                  <span class="s2-v-dist">${isMarked ? 'MK' : isActive && reading.hasSignal ? distStr : '--'}</span>
+                </div>`;
+            }).join('')}
           </div>
           <div class="s2-main">
             ${ringCenter}
@@ -335,7 +389,11 @@ function renderBarryvoxS2(reading: BeaconReading, lowestReadingM: number | null)
     </div>`;
 }
 
-function renderArvaNeo(reading: BeaconReading, lowestReadingM: number | null): string {
+function renderArvaNeo(
+  reading: BeaconReading,
+  lowestReadingM: number | null,
+  multiInfo?: BeaconMultiInfo
+): string {
   const seg =
     reading.hasSignal && !reading.isFineSearch && !reading.isUTurn
       ? getFiveSegmentIndex(reading.fluxBearingRad)
@@ -355,7 +413,15 @@ function renderArvaNeo(reading: BeaconReading, lowestReadingM: number | null): s
       <div class="arva-lcd">
         <div class="arva-top">
           <span class="arva-tag">${reading.isFineSearch ? 'FINE CROSS' : 'SEARCH 80m'}</span>
-          <span class="arva-tag">${reading.hasSignal ? '1 BURIAL' : 'SCANNING'}</span>
+          <span class="arva-tag">${
+            reading.hasSignal
+              ? multiInfo && multiInfo.total > 1
+                ? `${multiInfo.unmarked}/${multiInfo.total} BURIALS`
+                : '1 BURIAL'
+              : reading.isStationary
+              ? 'MOVE BEACON'
+              : 'SCANNING'
+          }</span>
         </div>
         <div class="arva-fan">
           ${fanItem(-2, '◀◀', 'fl')}
@@ -386,7 +452,11 @@ function renderArvaNeo(reading: BeaconReading, lowestReadingM: number | null): s
     </div>`;
 }
 
-function renderPiepsProIPS(reading: BeaconReading, lowestReadingM: number | null): string {
+function renderPiepsProIPS(
+  reading: BeaconReading,
+  lowestReadingM: number | null,
+  multiInfo?: BeaconMultiInfo
+): string {
   const seg =
     reading.hasSignal && !reading.isFineSearch && !reading.isUTurn
       ? getFiveSegmentIndex(reading.fluxBearingRad)
@@ -405,7 +475,13 @@ function renderPiepsProIPS(reading: BeaconReading, lowestReadingM: number | null
       <div class="ips-oled">
         <div class="ips-top">
           <span class="ips-pill">IPS ACTIVE</span>
-          <span class="ips-status">${reading.hasSignal ? '1 TARGET' : 'SEARCH'}</span>
+          <span class="ips-status">${
+            reading.hasSignal
+              ? multiInfo && multiInfo.total > 1
+                ? `${multiInfo.unmarked} TARGETS`
+                : '1 TARGET'
+              : 'SEARCH'
+          }</span>
         </div>
         <div class="ips-arc">
           ${arcItem(-2, '↖')}
@@ -419,7 +495,7 @@ function renderPiepsProIPS(reading: BeaconReading, lowestReadingM: number | null
             ? `<div class="ips-alert">↻ TURN AROUND 180°</div>`
             : reading.isFineSearch
             ? `<div class="ips-alert fine">✚ PINPOINT • BRACKET</div>`
-            : `<div class="ips-alert muted">${reading.hasSignal ? 'COARSE FLUX LOCK' : 'NO SIGNAL'}</div>`
+            : `<div class="ips-alert muted">${reading.hasSignal ? 'COARSE FLUX LOCK' : reading.isStationary ? 'MOVE BEACON' : 'NO SIGNAL'}</div>`
         }
         <div class="ips-dist-row">
           <span class="ips-dist">${distStr}</span>
@@ -433,7 +509,11 @@ function renderPiepsProIPS(reading: BeaconReading, lowestReadingM: number | null
     </div>`;
 }
 
-function renderOrtovox3Plus(reading: BeaconReading, lowestReadingM: number | null): string {
+function renderOrtovox3Plus(
+  reading: BeaconReading,
+  lowestReadingM: number | null,
+  multiInfo?: BeaconMultiInfo
+): string {
   const distStr = formatDist(reading.displayDistanceM);
   // Quantize flux bearing (-PI..PI) into 8 classic circular pie segments (0 = top/straight)
   const rawDeg = ((reading.fluxBearingRad * 180) / Math.PI + 360) % 360;
@@ -470,7 +550,7 @@ function renderOrtovox3Plus(reading: BeaconReading, lowestReadingM: number | nul
       <div class="o3-lcd">
         <div class="o3-top">
           <span>SMART-ANTENNA</span>
-          <span>${reading.hasSignal ? '● 1' : 'SCAN'}</span>
+          <span>${reading.hasSignal ? `● ${multiInfo?.unmarked ?? 1}` : 'SCAN'}</span>
         </div>
         <div class="o3-dial-wrap">
           <svg viewBox="0 0 120 120" class="o3-dial-svg" aria-hidden="true">
